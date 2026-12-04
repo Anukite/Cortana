@@ -1,0 +1,223 @@
+"""
+Tool framework for J.A.R.V.I.S.
+
+Every tool is declared once, in one place, with:
+- a name and a description the model reads to decide when to use it,
+- typed parameters (validated before the tool ever runs),
+- the Python function that does the work,
+- a risk level that decides whether it needs the user's approval,
+- a one-line summary shown to the user on the approval card.
+
+Risk levels:
+- "read":     only looks at information. Runs immediately.
+- "write":    changes something on this computer. Needs approval.
+- "external": sends something outside this computer (email, messages,
+              posts, purchases). Needs approval.
+"""
+
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from google.genai import types
+
+
+RISK_LEVELS = ("read", "write", "external")
+APPROVAL_REQUIRED = ("write", "external")
+
+_SCHEMA_TYPES = {
+    "string": types.Type.STRING,
+    "integer": types.Type.INTEGER,
+    "number": types.Type.NUMBER,
+    "boolean": types.Type.BOOLEAN,
+}
+
+
+class ToolInputError(ValueError):
+    """Raised when the model calls a tool with invalid arguments.
+
+    The message is sent back to the model, so it must say clearly what
+    was wrong, letting the model correct itself and try again.
+    """
+
+
+@dataclass
+class Param:
+    type: str
+    description: str
+    required: bool = True
+    max_length: int | None = None  # strings only
+    minimum: float | None = None    # numbers only
+    maximum: float | None = None    # numbers only
+
+    def __post_init__(self):
+        if self.type not in _SCHEMA_TYPES:
+            raise ValueError(f"Unsupported parameter type: {self.type}")
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    function: Callable[..., Any]
+    risk: str = "read"
+    params: dict[str, Param] = field(default_factory=dict)
+    # Turns validated arguments into a short, human-readable sentence
+    # for the approval card and the action log, e.g. "Open https://...".
+    summarize: Callable[[dict], str] | None = None
+
+    def __post_init__(self):
+        if self.risk not in RISK_LEVELS:
+            raise ValueError(f"Unknown risk level: {self.risk}")
+
+    @property
+    def needs_approval(self):
+        return self.risk in APPROVAL_REQUIRED
+
+    def describe(self, arguments):
+        if self.summarize:
+            try:
+                return self.summarize(arguments)
+            except Exception:
+                pass
+
+        if not arguments:
+            return self.name
+
+        shown = ", ".join(f"{k}={v!r}" for k, v in arguments.items())
+        return f"{self.name}({shown})"
+
+    def declaration(self):
+        properties = {
+            name: types.Schema(
+                type=_SCHEMA_TYPES[param.type],
+                description=param.description
+            )
+            for name, param in self.params.items()
+        }
+
+        return types.FunctionDeclaration(
+            name=self.name,
+            description=self.description,
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties=properties,
+                required=[
+                    name
+                    for name, param in self.params.items()
+                    if param.required
+                ]
+            )
+        )
+
+    def validate(self, arguments):
+        """Check and clean the model's arguments. Raises ToolInputError."""
+
+        if not isinstance(arguments, dict):
+            raise ToolInputError("Arguments must be an object.")
+
+        unknown = set(arguments) - set(self.params)
+
+        if unknown:
+            raise ToolInputError(
+                f"Unknown argument(s): {', '.join(sorted(unknown))}. "
+                f"Allowed: {', '.join(self.params) or 'none'}."
+            )
+
+        cleaned = {}
+
+        for name, param in self.params.items():
+
+            if name not in arguments or arguments[name] is None:
+                if param.required:
+                    raise ToolInputError(f"Missing required argument: {name}.")
+                continue
+
+            cleaned[name] = self._check_value(name, param, arguments[name])
+
+        return cleaned
+
+    @staticmethod
+    def _check_value(name, param, value):
+
+        if param.type == "string":
+
+            if not isinstance(value, str):
+                raise ToolInputError(f"{name} must be text.")
+
+            value = value.strip()
+
+            if param.required and not value:
+                raise ToolInputError(f"{name} cannot be empty.")
+
+            if param.max_length and len(value) > param.max_length:
+                raise ToolInputError(
+                    f"{name} is too long (max {param.max_length} characters)."
+                )
+
+            return value
+
+        if param.type == "boolean":
+
+            if not isinstance(value, bool):
+                raise ToolInputError(f"{name} must be true or false.")
+
+            return value
+
+        # integer / number. bool is a subclass of int in Python, so
+        # reject it explicitly.
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ToolInputError(f"{name} must be a number.")
+
+        if param.type == "integer":
+            # The model sometimes sends 5.0 for 5.
+            if isinstance(value, float) and not value.is_integer():
+                raise ToolInputError(f"{name} must be a whole number.")
+            value = int(value)
+
+        if param.minimum is not None and value < param.minimum:
+            raise ToolInputError(f"{name} must be at least {param.minimum}.")
+
+        if param.maximum is not None and value > param.maximum:
+            raise ToolInputError(f"{name} must be at most {param.maximum}.")
+
+        return value
+
+
+class ToolRegistry:
+
+    def __init__(self):
+        self._tools: dict[str, Tool] = {}
+
+    def register(self, tool):
+        if tool.name in self._tools:
+            raise ValueError(f"Tool already registered: {tool.name}")
+        self._tools[tool.name] = tool
+        return tool
+
+    def get(self, name):
+        return self._tools.get(name)
+
+    def all(self):
+        return list(self._tools.values())
+
+    def gemini_tools(self):
+        """The tool list in the format the Gemini API expects."""
+        return [
+            types.Tool(
+                function_declarations=[
+                    tool.declaration() for tool in self._tools.values()
+                ]
+            )
+        ]
+
+    def catalog(self):
+        """Tool list for the UI."""
+        return [
+            {
+                "name": tool.name,
+                "description": tool.description,
+                "risk": tool.risk,
+                "needs_approval": tool.needs_approval,
+            }
+            for tool in self._tools.values()
+        ]

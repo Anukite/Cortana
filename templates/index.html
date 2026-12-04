@@ -231,6 +231,160 @@
           grid-template-columns: 1fr;
         }
       }
+
+      /* ACTION APPROVAL CARDS */
+
+      .action-card {
+        margin: 10px 0;
+        padding: 14px 16px;
+        background: rgba(40, 30, 10, 0.55);
+        border: 1px solid #b68a3e;
+        border-left: 4px solid #e0a845;
+        border-radius: 7px;
+      }
+
+      .action-card.resolved {
+        background: rgba(10, 30, 45, 0.55);
+        border-color: #28516a;
+        border-left-color: #3d6b84;
+      }
+
+      .action-card.resolved.completed {
+        border-left-color: #3fa57f;
+      }
+
+      .action-card.resolved.failed,
+      .action-card.resolved.expired {
+        border-left-color: #b25a66;
+      }
+
+      .action-label {
+        color: #e0a845;
+        font-size: 11px;
+        letter-spacing: 1px;
+        margin-bottom: 8px;
+      }
+
+      .action-card.resolved .action-label {
+        color: #8ba9b9;
+      }
+
+      .action-summary {
+        color: #f1f6f8;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+      }
+
+      .action-details {
+        margin-top: 8px;
+        color: #8ba9b9;
+        font-size: 12px;
+        font-family: Consolas, monospace;
+        overflow-wrap: anywhere;
+      }
+
+      .action-status {
+        margin-top: 10px;
+        color: #75cce9;
+        font-size: 13px;
+        min-height: 1em;
+      }
+
+      .action-buttons {
+        display: flex;
+        gap: 8px;
+        margin-top: 12px;
+      }
+
+      .action-buttons button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+
+      /* ACTION LOG */
+
+      .action-log {
+        display: grid;
+        gap: 6px;
+      }
+
+      .action-log-row {
+        display: grid;
+        grid-template-columns: 52px 72px minmax(0, 1fr) 70px 90px;
+        gap: 10px;
+        align-items: center;
+        padding: 10px 12px;
+        background: rgba(10, 30, 45, 0.65);
+        border: 1px solid #1f4256;
+        border-radius: 6px;
+        font-size: 13px;
+      }
+
+      .action-log-row span {
+        overflow-wrap: anywhere;
+      }
+
+      .action-log-row .muted {
+        color: #8ba9b9;
+      }
+
+      .risk-tag,
+      .status-tag {
+        font-size: 11px;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+      }
+
+      .risk-tag.read {
+        color: #55c9ed;
+      }
+      .risk-tag.write {
+        color: #e0a845;
+      }
+      .risk-tag.external {
+        color: #e0707f;
+      }
+
+      .status-tag.completed {
+        color: #5fd19f;
+      }
+      .status-tag.pending {
+        color: #e0a845;
+      }
+      .status-tag.failed,
+      .status-tag.invalid,
+      .status-tag.expired {
+        color: #e0707f;
+      }
+      .status-tag.rejected,
+      .status-tag.running {
+        color: #8ba9b9;
+      }
+
+      /* ".nav .nav-badge" beats the ".nav i" style used for PLANNED tags */
+      .nav .nav-badge {
+        display: inline-block;
+        margin-top: 1px;
+        padding: 2px 7px;
+        border-radius: 9px;
+        background: #e0a845;
+        color: #1a1204;
+        font: bold 11px/1.2 sans-serif;
+      }
+
+      .nav .nav-badge[hidden] {
+        display: none;
+      }
+
+      @media (max-width: 650px) {
+        .action-log-row {
+          grid-template-columns: 48px minmax(0, 1fr) 80px;
+        }
+
+        .action-log-row .hide-small {
+          display: none;
+        }
+      }
     </style>
   </head>
 
@@ -252,6 +406,11 @@
         </button>
 
         <button class="nav" data-panel="MEMORY"><span>▤</span> Memory</button>
+
+        <button class="nav" data-panel="ACTIONS">
+          <span>⚑</span> Actions
+          <i class="nav-badge" id="pending-badge" hidden>0</i>
+        </button>
 
         <button class="nav" data-panel="AUTOMATION">
           <span>⌘</span> Automation <i>PLANNED</i>
@@ -496,6 +655,52 @@
           </div>
         </section>
 
+        <!-- ACTIONS: APPROVALS + LOG -->
+        <section class="memory-view panel" id="actions-view">
+          <div class="panel-heading">
+            <span>06 / ACTIONS &amp; APPROVALS</span>
+            <span class="live-tag">● CONNECTED</span>
+          </div>
+
+          <div class="memory-heading">
+            <h2>Tool Actions</h2>
+            <div class="memory-subtitle">
+              Read-only tools run automatically. Anything that changes or sends
+              something waits here for your approval (requests expire after 15
+              minutes).
+            </div>
+          </div>
+
+          <div class="memory-toolbar">
+            <b id="tool-count">TOOLS: --</b>
+            <button class="memory-button" id="refresh-actions">
+              ↻ Refresh
+            </button>
+          </div>
+
+          <section class="suggestion-section">
+            <div class="suggestion-header">
+              <div>
+                <h3>Waiting for Approval</h3>
+                <div class="memory-subtitle">
+                  Nothing here runs until you approve it.
+                </div>
+              </div>
+              <span class="suggestion-count" id="pending-count">0 PENDING</span>
+            </div>
+
+            <div id="pending-list" class="memory-list">
+              <div class="memory-empty">Loading...</div>
+            </div>
+          </section>
+
+          <h3>Action Log</h3>
+
+          <div id="action-log" class="action-log">
+            <div class="memory-empty">Loading...</div>
+          </div>
+        </section>
+
         <footer>
           <span>J.A.R.V.I.S. V2.0 HUD</span>
           <span>LOCAL-FIRST DEVELOPMENT BUILD</span>
@@ -506,6 +711,17 @@
 
     <script>
       const $ = (id) => document.getElementById(id);
+
+      /* REQUEST PROTECTION
+         The server refuses changing requests without this header.
+         Other websites cannot add it, so only this page can approve
+         actions, chat or edit memories. */
+      const nativeFetch = window.fetch.bind(window);
+      window.fetch = (url, options = {}) => {
+        const headers = new Headers(options.headers || {});
+        headers.set("X-JARVIS-Request", "1");
+        return nativeFetch(url, { ...options, headers });
+      };
 
       /* CLOCK */
       function tick() {
@@ -689,6 +905,16 @@
 
           if (d.activity) renderActivity(d.activity);
 
+          // Approval cards for actions J.A.R.V.I.S. wants to take.
+          (d.actions || [])
+            .filter((action) => action.status === "pending")
+            .forEach((action) => {
+              $("conversation").appendChild(createActionCard(action));
+            });
+
+          $("conversation").scrollTop = $("conversation").scrollHeight;
+          refreshPendingBadge();
+
           if (
             d.memory_update_suggestions &&
             d.memory_update_suggestions.length > 0
@@ -741,12 +967,25 @@
         if (panel === "CORE") {
           $("core-view").style.display = "";
           $("memory-view").style.display = "none";
+          $("actions-view").style.display = "none";
           $("page-title").textContent = "Central Command";
+          return;
+        }
+
+        if (panel === "ACTIONS") {
+          $("core-view").style.display = "none";
+          $("memory-view").style.display = "none";
+          $("actions-view").style.display = "block";
+          $("page-title").textContent = "Actions & Approvals";
+
+          loadActions();
+
           return;
         }
 
         if (panel === "MEMORY") {
           $("core-view").style.display = "none";
+          $("actions-view").style.display = "none";
           $("memory-view").style.display = "block";
           $("page-title").textContent = "Memory Management";
 
@@ -1110,12 +1349,270 @@
       $("memory-filter").addEventListener("change", loadMemories);
       $("refresh-memories").addEventListener("click", loadMemories);
 
+      /* ACTIONS & APPROVALS */
+
+      const RESOLVED_TEXT = {
+        completed: "✓ Done",
+        failed: "✗ Failed",
+        rejected: "Rejected — nothing was done",
+        expired: "Expired — nothing was done",
+        running: "Running...",
+        invalid: "Invalid request — nothing was done",
+      };
+
+      function formatArguments(args) {
+        const entries = Object.entries(args || {});
+        if (!entries.length) return "";
+        return entries
+          .map(([key, value]) => key + ": " + JSON.stringify(value))
+          .join("  ·  ");
+      }
+
+      function resultText(action) {
+        const result = action.result;
+        if (result && typeof result === "object" && result.error) {
+          return result.error;
+        }
+        return "";
+      }
+
+      function markCardResolved(card, action) {
+        card.classList.add("resolved", action.status);
+        card.querySelector(".action-label").textContent =
+          "ACTION #" + action.id + " · " + action.status.toUpperCase();
+        card.querySelector(".action-buttons")?.remove();
+
+        const detail = resultText(action);
+        card.querySelector(".action-status").textContent =
+          (RESOLVED_TEXT[action.status] || action.status) +
+          (detail ? ": " + detail : "");
+      }
+
+      // One card per action. Clicking Approve/Reject on any copy (chat or
+      // Actions view) resolves it on the server; the server makes sure it
+      // can only run once.
+      function createActionCard(action) {
+        const card = document.createElement("div");
+        card.className = "action-card";
+        card.dataset.actionId = action.id;
+
+        const label = document.createElement("div");
+        label.className = "action-label";
+        label.textContent =
+          "APPROVAL REQUIRED · " +
+          action.risk.toUpperCase() +
+          " · ACTION #" +
+          action.id;
+
+        const summary = document.createElement("div");
+        summary.className = "action-summary";
+        summary.textContent = action.summary;
+
+        const details = document.createElement("div");
+        details.className = "action-details";
+        details.textContent =
+          action.tool +
+          (formatArguments(action.arguments)
+            ? "  ·  " + formatArguments(action.arguments)
+            : "");
+
+        const status = document.createElement("div");
+        status.className = "action-status";
+
+        card.append(label, summary, details);
+
+        if (action.status === "pending") {
+          const buttons = document.createElement("div");
+          buttons.className = "action-buttons";
+
+          const approve = document.createElement("button");
+          approve.type = "button";
+          approve.className = "memory-button approve";
+          approve.textContent = "✓ Approve";
+
+          const reject = document.createElement("button");
+          reject.type = "button";
+          reject.className = "memory-button danger";
+          reject.textContent = "✕ Reject";
+
+          approve.addEventListener("click", () =>
+            resolveAction(card, action.id, "approve"),
+          );
+          reject.addEventListener("click", () =>
+            resolveAction(card, action.id, "reject"),
+          );
+
+          buttons.append(approve, reject);
+          card.append(buttons);
+        }
+
+        card.append(status);
+
+        if (action.status !== "pending") markCardResolved(card, action);
+
+        return card;
+      }
+
+      async function resolveAction(card, id, decision) {
+        card
+          .querySelectorAll(".action-buttons button")
+          .forEach((button) => (button.disabled = true));
+
+        card.querySelector(".action-status").textContent =
+          decision === "approve" ? "Running..." : "Rejecting...";
+
+        try {
+          const response = await fetch("/api/actions/" + id + "/" + decision, {
+            method: "POST",
+          });
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.error || "Could not update the action.");
+          }
+
+          // Update every copy of this card (chat + Actions view).
+          document
+            .querySelectorAll('.action-card[data-action-id="' + id + '"]')
+            .forEach((copy) => markCardResolved(copy, data.action));
+        } catch (error) {
+          card.querySelector(".action-status").textContent = error.message;
+
+          // Already handled elsewhere or expired: show the real state.
+          loadActions();
+        }
+
+        // Keep the Actions page's count and log current, without
+        // replacing the card that now shows the outcome.
+        if ($("actions-view").style.display === "block") {
+          loadActions({ keepPendingCards: true });
+        } else {
+          refreshPendingBadge();
+        }
+
+        refreshStatus();
+      }
+
+      function renderActionLog(actions) {
+        const log = $("action-log");
+        log.replaceChildren();
+
+        if (!actions.length) {
+          const empty = document.createElement("div");
+          empty.className = "memory-empty";
+          empty.textContent = "No tool actions yet.";
+          log.append(empty);
+          return;
+        }
+
+        actions.forEach((action) => {
+          const row = document.createElement("div");
+          row.className = "action-log-row";
+
+          const id = document.createElement("span");
+          id.className = "muted";
+          id.textContent = "#" + action.id;
+
+          const time = document.createElement("span");
+          time.className = "muted hide-small";
+          time.textContent = new Date(action.created_at).toLocaleTimeString();
+
+          const summary = document.createElement("span");
+          summary.textContent = action.summary;
+          summary.title = action.tool + " " + formatArguments(action.arguments);
+
+          const risk = document.createElement("span");
+          risk.className = "risk-tag hide-small " + action.risk;
+          risk.textContent = action.risk;
+
+          const status = document.createElement("span");
+          status.className = "status-tag " + action.status;
+          status.textContent = action.status;
+          if (resultText(action)) status.title = resultText(action);
+
+          row.append(id, time, summary, risk, status);
+          log.append(row);
+        });
+      }
+
+      function setPendingBadge(count) {
+        $("pending-badge").textContent = count;
+        $("pending-badge").hidden = count === 0;
+      }
+
+      async function refreshPendingBadge() {
+        try {
+          const response = await fetch("/api/actions?limit=1");
+          const data = await response.json();
+          if (response.ok) setPendingBadge(data.pending.length);
+        } catch (error) {
+          // Status polling already reports a lost connection.
+        }
+      }
+
+      async function loadActions({ keepPendingCards = false } = {}) {
+        try {
+          const [actionsResponse, toolsResponse] = await Promise.all([
+            fetch("/api/actions?limit=50"),
+            fetch("/api/tools"),
+          ]);
+
+          const data = await actionsResponse.json();
+          const tools = await toolsResponse.json();
+
+          if (!actionsResponse.ok) {
+            throw new Error(data.error || "Could not load actions.");
+          }
+
+          const pendingList = $("pending-list");
+
+          if (keepPendingCards) {
+            // Leave resolved cards visible with their outcome.
+          } else if (!data.pending.length) {
+            pendingList.replaceChildren();
+            const empty = document.createElement("div");
+            empty.className = "memory-empty";
+            empty.textContent = "Nothing is waiting for approval.";
+            pendingList.append(empty);
+          } else {
+            pendingList.replaceChildren();
+            data.pending.forEach((action) =>
+              pendingList.append(createActionCard(action)),
+            );
+          }
+
+          $("pending-count").textContent = data.pending.length + " PENDING";
+          setPendingBadge(data.pending.length);
+          renderActionLog(data.actions);
+
+          if (toolsResponse.ok) {
+            const needApproval = tools.tools.filter((t) => t.needs_approval);
+            $("tool-count").textContent =
+              "TOOLS: " +
+              tools.tools.length +
+              " · " +
+              needApproval.length +
+              " NEED APPROVAL";
+          }
+        } catch (error) {
+          $("action-log").replaceChildren();
+          const empty = document.createElement("div");
+          empty.className = "memory-empty";
+          empty.textContent = error.message;
+          $("action-log").append(empty);
+        }
+      }
+
+      $("refresh-actions").addEventListener("click", () => loadActions());
+
       /* INITIALIZE */
       refreshStatus();
+      refreshPendingBadge();
 
       setInterval(() => {
         if (!document.hidden) {
           refreshStatus();
+          refreshPendingBadge();
         }
       }, 5000);
     </script>

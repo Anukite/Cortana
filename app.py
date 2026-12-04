@@ -21,6 +21,40 @@ MEMORY_CATEGORIES = {
     "learning"
 }
 
+PORT = 5000
+
+ALLOWED_HOSTS = {
+    f"127.0.0.1:{PORT}",
+    f"localhost:{PORT}",
+}
+
+
+# -------------------------
+# REQUEST PROTECTION
+# -------------------------
+
+@app.before_request
+def protect_local_server():
+    """
+    The server only listens on this computer, but any web page open in
+    your browser can still try to send requests to 127.0.0.1. Now that
+    approving an action makes J.A.R.V.I.S. do things, block that:
+
+    - Host check: stops "DNS rebinding", where an attacker's domain is
+      made to point at 127.0.0.1.
+    - Custom header on every changing request: browsers refuse to send
+      a custom header to another site without that site's permission
+      (which this server never gives), so only this app's own page
+      can approve, reject, delete or chat.
+    """
+
+    if request.host not in ALLOWED_HOSTS:
+        return jsonify({"error": "Unknown host."}), 403
+
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if request.headers.get("X-JARVIS-Request") != "1":
+            return jsonify({"error": "Request blocked."}), 403
+
 
 # -------------------------
 # MAIN DASHBOARD
@@ -64,6 +98,14 @@ def chat():
         result = jarvis.respond(message)
 
         activity.add("USER", message[:120])
+
+        for action in result.get("actions", []):
+            activity.add(
+                "TOOL",
+                f"#{action['id']} {action['summary'][:90]} · "
+                f"{action['status'].upper()}"
+            )
+
         activity.add("JARVIS", "Response generated")
 
         result["activity"] = activity.recent(8)
@@ -303,6 +345,64 @@ def reject_memory_suggestion(suggestion_id):
 
 
 # -------------------------
+# TOOLS + ACTION APPROVAL
+# -------------------------
+
+@app.get("/api/tools")
+def list_tools():
+    return jsonify({"tools": jarvis.registry.catalog()})
+
+
+@app.get("/api/actions")
+def list_actions():
+
+    try:
+        limit = min(max(int(request.args.get("limit", 50)), 1), 200)
+    except ValueError:
+        return jsonify({"error": "Invalid limit."}), 400
+
+    return jsonify({
+        "actions": jarvis.actions.recent(limit),
+        "pending": jarvis.actions.pending()
+    })
+
+
+@app.post("/api/actions/<int:action_id>/approve")
+def approve_action(action_id):
+
+    try:
+        action = jarvis.approve_action(action_id)
+
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 409
+
+    except Exception:
+        app.logger.exception("Action approval failed")
+        return jsonify({"error": "Could not run the approved action."}), 500
+
+    activity.add(
+        "TOOL",
+        f"#{action_id} approved · {action['status'].upper()}"
+    )
+
+    return jsonify({"action": action})
+
+
+@app.post("/api/actions/<int:action_id>/reject")
+def reject_action(action_id):
+
+    try:
+        action = jarvis.reject_action(action_id)
+
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 409
+
+    activity.add("TOOL", f"#{action_id} rejected")
+
+    return jsonify({"action": action})
+
+
+# -------------------------
 # START SERVER
 # -------------------------
 
@@ -310,6 +410,6 @@ if __name__ == "__main__":
 
     app.run(
         host="127.0.0.1",
-        port=5000,
+        port=PORT,
         debug=False
     )
