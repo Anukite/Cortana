@@ -70,6 +70,10 @@ def fake_generate(model, contents, config):
         )
         return types.GenerateContentResponse(candidates=[candidate])
 
+    # Voice transcription (Brave and other browsers without their own).
+    if (config.system_instruction or "").startswith(core_module.TRANSCRIBE_PROMPT):
+        return text("Show me my files")
+
     last = contents[-1].parts[-1]
 
     if last.function_response:

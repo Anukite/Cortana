@@ -277,6 +277,51 @@ def upload_file():
     return jsonify(saved), 201
 
 
+# -------------------------
+# VOICE (transcription for browsers without their own)
+# -------------------------
+
+AUDIO_TYPES = {"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav"}
+MAX_AUDIO_BYTES = 8 * 1024 * 1024   # a few minutes of compressed speech
+
+
+@app.post("/api/transcribe")
+def transcribe():
+    """A voice recording from the page, turned into text with Gemini."""
+
+    recording = request.files.get("audio")
+
+    if recording is None:
+        return jsonify({"error": "No recording received."}), 400
+
+    # "audio/webm;codecs=opus" -> "audio/webm"
+    mime_type = (recording.mimetype or "").split(";")[0].strip().lower()
+
+    if mime_type not in AUDIO_TYPES:
+        return jsonify({"error": "Unsupported recording format."}), 400
+
+    audio = recording.read()
+
+    if not audio:
+        return jsonify({"error": "The recording is empty."}), 400
+
+    if len(audio) > MAX_AUDIO_BYTES:
+        return jsonify({"error": "The recording is too long. Keep voice messages under a few minutes."}), 400
+
+    if not core.is_configured():
+        return jsonify({"error": "Voice needs the Gemini API key (see .env)."}), 503
+
+    language = (request.form.get("language") or "")[:10]
+
+    try:
+        text = core.transcribe(audio, mime_type, language)
+    except Exception:
+        app.logger.exception("Transcription failed")
+        return jsonify({"error": "I couldn't turn that recording into text. Please try again."}), 502
+
+    return jsonify({"text": text})
+
+
 @app.errorhandler(413)
 def upload_too_large(error):
     return jsonify({"error": "That file is too large to attach (max 25 MB)."}), 413

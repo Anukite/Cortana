@@ -622,6 +622,80 @@
         outline-offset: -6px;
       }
 
+      /* VOICE */
+      .composer .mic-button {
+        background: #06131e;
+        border-color: #1b4054;
+        font-size: 16px;
+      }
+
+      .composer .mic-button:hover {
+        border-color: var(--cyan);
+      }
+
+      .composer .mic-button.listening {
+        border-color: #ff6b6b;
+        background: #3a1218;
+        box-shadow: 0 0 12px rgba(255, 107, 107, 0.55);
+        animation: mic-pulse 1.1s ease-in-out infinite;
+      }
+
+      .composer .mic-button:disabled {
+        animation: none;
+        cursor: not-allowed;
+        opacity: 0.4;
+      }
+
+      @keyframes mic-pulse {
+        50% {
+          box-shadow: 0 0 2px rgba(255, 107, 107, 0.2);
+        }
+      }
+
+      .voice-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 12px;
+      }
+
+      .voice-control {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font: 9px Orbitron;
+        letter-spacing: 1px;
+        color: var(--muted);
+      }
+
+      button.voice-control {
+        background: none;
+        border: 1px solid #1b4054;
+        border-radius: 4px;
+        padding: 3px 7px;
+        cursor: pointer;
+      }
+
+      button.voice-control[aria-pressed="true"] {
+        color: var(--cyan);
+        border-color: var(--cyan);
+      }
+
+      .voice-control select {
+        background: #06131e;
+        color: #cfeefa;
+        border: 1px solid #1b4054;
+        border-radius: 4px;
+        padding: 2px 4px;
+        font: 600 12px Rajdhani;
+        max-width: 190px;
+      }
+
+      .core-stage.listening .core-glow {
+        animation: speaking-energy 1.6s ease-in-out infinite;
+        filter: hue-rotate(150deg);
+      }
+
       /* Small screens hide the sidebar labels; keep the chat controls. */
       @media (max-width: 650px) {
         .sidebar .chat-label {
@@ -731,7 +805,9 @@
             <div class="core-footer">
               <span><i class="dot cyan"></i> CORE ACTIVE</span>
               <span><i class="dot green"></i> LOCAL HOST</span>
-              <span><i class="dot amber"></i> VOICE NOT CONNECTED</span>
+              <span id="voice-status"
+                ><i class="dot amber"></i> <b>VOICE NOT CONNECTED</b></span
+              >
             </div>
           </section>
 
@@ -824,6 +900,16 @@
               >
                 📎
               </button>
+              <button
+                type="button"
+                id="mic-button"
+                class="mic-button"
+                title="Speak a message (click again to stop)"
+                aria-label="Speak a message"
+                aria-pressed="false"
+              >
+                🎤
+              </button>
               <input
                 id="message"
                 autocomplete="off"
@@ -834,8 +920,37 @@
               </button>
             </form>
 
-            <div class="chat-note">
-              TEXT CHANNEL ACTIVE <span>·</span> VOICE MODULE NOT YET INSTALLED
+            <div class="chat-note voice-bar">
+              <span id="channel-label">TEXT CHANNEL ACTIVE</span>
+
+              <button
+                type="button"
+                id="speak-toggle"
+                class="voice-control"
+                aria-pressed="false"
+                title="Also read replies to typed messages aloud (spoken messages always get a spoken reply)"
+              >
+                🔈 READ REPLIES: OFF
+              </button>
+
+              <label class="voice-control">
+                VOICE
+                <select id="voice-select" aria-label="Cortana's voice"></select>
+              </label>
+
+              <label class="voice-control">
+                I SPEAK
+                <select id="voice-lang" aria-label="Language you speak in">
+                  <option value="en-US">English (US)</option>
+                  <option value="en-GB">English (UK)</option>
+                  <option value="de-DE">Deutsch</option>
+                  <option value="sq-AL">Shqip</option>
+                  <option value="fr-FR">Français</option>
+                  <option value="es-ES">Español</option>
+                  <option value="it-IT">Italiano</option>
+                  <option value="tr-TR">Türkçe</option>
+                </select>
+              </label>
             </div>
           </section>
 
@@ -1328,9 +1443,531 @@
         messageBox.append(row);
       }
 
+      /* VOICE
+         Uses the browser's own speech features:
+         - speaking: speechSynthesis, always with a FEMALE voice. Male
+           voices are never chosen or listed.
+         - listening: SpeechRecognition (Chrome and Edge). The browser
+           sends the audio to Google/Microsoft to turn it into text. */
+      const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const synth = window.speechSynthesis;
+
+      const VOICE_SETTINGS = {
+        speak: "cortana.voice.speakReplies",
+        voice: "cortana.voice.name",
+        lang: "cortana.voice.lang",
+      };
+
+      // Voice names that are known to be female, across Windows, Edge,
+      // Chrome and macOS (plus anything that says "female").
+      const FEMALE_VOICE = /\b(female|woman|aria|jenny|ava|emma|michelle|ana|sonia|libby|maisie|natasha|clara|zira|hazel|susan|eva|samantha|karen|moira|tessa|fiona|victoria|serena|allison|joanna|salli|kendra|katja|hedda|amala|seraphina|elke|marlene|vicki|denise|vivienne|julie|elsa|isabella|elvira|helena|laura|lucia|irina|zeynep|emel|anila|google us english|google uk english female)(?:multilingual)?\b/i;
+
+      // Never used, even if nothing else is available.
+      const MALE_VOICE = /\b(male|man|david|mark|guy|george|ryan|christopher|eric|roger|andrew|brian|daniel|thomas|william|james|liam|tony|steffan|conrad|killian|stefan|henri|alvaro|diego|ilir|ahmet|fred|alex|aaron|oliver|arthur|google uk english male)(?:multilingual)?\b/i;
+
+      let voiceList = [];
+      let speakReplies = localStorage.getItem(VOICE_SETTINGS.speak) === "on";
+      let speechBuffer = "";
+      let speechPending = 0;
+
+      // Talk to her and she talks back: a message sent by voice always
+      // gets a spoken reply. "Read replies" adds it for typed messages.
+      let sentByVoice = false;
+      let speakThisTurn = false;
+
+      function sendSpokenMessage() {
+        sentByVoice = true;
+        $("chat-form").requestSubmit();
+      }
+
+      function femaleVoices() {
+        const all = synth ? synth.getVoices() : [];
+        const notMale = all.filter((v) => !MALE_VOICE.test(v.name));
+        const female = notMale.filter((v) => FEMALE_VOICE.test(v.name));
+        const lang = ($("voice-lang").value || "en-US").slice(0, 2);
+
+        // Natural (online) voices sound far better, then Google's, then
+        // the rest. Voices for the chosen language come first.
+        const rank = (v) =>
+          (v.lang.slice(0, 2) === lang ? 0 : 10) +
+          (/natural|online|neural/i.test(v.name) ? 0 : /google/i.test(v.name) ? 1 : 2);
+
+        return female.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+      }
+
+      function currentVoice() {
+        const saved = localStorage.getItem(VOICE_SETTINGS.voice);
+        return voiceList.find((v) => v.name === saved) || voiceList[0] || null;
+      }
+
+      function renderVoiceOptions() {
+        voiceList = femaleVoices();
+
+        const select = $("voice-select");
+        select.replaceChildren();
+
+        if (!voiceList.length) {
+          const option = document.createElement("option");
+          option.textContent = synth ? "No female voice found" : "Not supported";
+          select.append(option);
+          select.disabled = true;
+          $("speak-toggle").disabled = true;
+          updateVoiceStatus();
+          return;
+        }
+
+        select.disabled = false;
+        $("speak-toggle").disabled = false;
+
+        voiceList.forEach((v) => {
+          const option = document.createElement("option");
+          option.value = v.name;
+          option.textContent =
+            v.name.replace(/^(Microsoft|Google)\s+/, "").replace(/\s*-\s*[^-]*\([^)]*\)$/, "") +
+            " · " + v.lang + (v.localService ? "" : " · online");
+          select.append(option);
+        });
+
+        select.value = currentVoice().name;
+        updateVoiceStatus();
+      }
+
+      function renderSpeakToggle() {
+        const button = $("speak-toggle");
+        button.setAttribute("aria-pressed", String(speakReplies));
+        button.textContent = speakReplies ? "🔊 READ REPLIES: ON" : "🔈 READ REPLIES: OFF";
+      }
+
+      function updateVoiceStatus() {
+        const canSpeak = voiceList.length > 0;
+        const canListen = Boolean(Recognition) || canRecord;
+        const status = $("voice-status");
+
+        const [dot, text] =
+          canSpeak && canListen ? ["green", "VOICE READY"]
+          : canListen ? ["amber", "VOICE INPUT ONLY"]
+          : canSpeak ? ["amber", "VOICE OUTPUT ONLY"]
+          : ["amber", "VOICE NOT SUPPORTED"];
+
+        status.querySelector("i").className = "dot " + dot;
+        status.querySelector("b").textContent = text;
+
+        $("channel-label").textContent = canListen
+          ? "TEXT + VOICE CHANNEL"
+          : "TEXT CHANNEL ACTIVE";
+      }
+
+      /* Speaking */
+
+      // What should be read aloud: no markdown symbols, links or code.
+      function speakableText(text) {
+        return text
+          .replace(/```[\s\S]*?```/g, " (code shown on screen) ")
+          .replace(/`([^`]*)`/g, "$1")
+          .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+          .replace(/https?:\/\/\S+/g, "")
+          .replace(/[*_#>|~]+/g, "")
+          .replace(/^\s*[-•]\s+/gm, "")
+          .replace(/\s+/g, " ")
+          .trim();
+      }
+
+      function setSpeakingState(on) {
+        const stage = document.querySelector(".core-stage");
+        stage.classList.toggle("speaking", on);
+        if (on) {
+          $("core-state").textContent = "SPEAKING";
+        } else if (!chatBusy && !listening) {
+          $("core-state").textContent = "STANDING BY";
+        }
+      }
+
+      function speakSentence(text) {
+        const spoken = speakableText(text);
+        const voice = currentVoice();
+        if (!spoken || !voice) return;
+
+        const utterance = new SpeechSynthesisUtterance(spoken);
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+        utterance.rate = 1.03;
+        utterance.pitch = 1.05;
+
+        speechPending++;
+        utterance.onstart = () => setSpeakingState(true);
+        utterance.onend = utterance.onerror = () => {
+          speechPending = Math.max(0, speechPending - 1);
+          if (!speechPending) setSpeakingState(false);
+        };
+
+        synth.speak(utterance);
+      }
+
+      // Called with each streamed piece: speaks every finished sentence
+      // right away, so she starts talking before the reply is complete.
+      function feedSpeech(text) {
+        if (!speakThisTurn || !voiceList.length) return;
+
+        speechBuffer += text;
+
+        // A sentence ends at . ! ? … followed by a space, or at a line
+        // break. "3.15" has no space after the dot, so it isn't cut, and
+        // a sentence at the very end waits until we know it's finished.
+        const sentenceEnd = /[.!?…]+["')\]]*\s+|\n+/g;
+        let start = 0;
+
+        for (const match of speechBuffer.matchAll(sentenceEnd)) {
+          const end = match.index + match[0].length;
+          speakSentence(speechBuffer.slice(start, end));
+          start = end;
+        }
+
+        speechBuffer = speechBuffer.slice(start);
+      }
+
+      function flushSpeech() {
+        if (speechBuffer.trim()) speakSentence(speechBuffer);
+        speechBuffer = "";
+      }
+
+      function stopSpeaking() {
+        speechBuffer = "";
+        speechPending = 0;
+        if (synth) synth.cancel();
+        document.querySelector(".core-stage").classList.remove("speaking");
+      }
+
+      $("speak-toggle").addEventListener("click", () => {
+        speakReplies = !speakReplies;
+        localStorage.setItem(VOICE_SETTINGS.speak, speakReplies ? "on" : "off");
+        renderSpeakToggle();
+
+        if (!speakReplies) {
+          speakThisTurn = false;
+          stopSpeaking();
+        } else {
+          speakSentence("Voice online.");
+        }
+      });
+
+      $("voice-select").addEventListener("change", (event) => {
+        localStorage.setItem(VOICE_SETTINGS.voice, event.target.value);
+        stopSpeaking();
+        // Always play a sample: you're choosing how she sounds.
+        speakSentence("Hi, I'm Cortana. This is how I'd sound.");
+      });
+
+      /* Listening */
+
+      let recognizer = null;
+      let listening = false;
+
+      function setListening(on) {
+        listening = on;
+        const button = $("mic-button");
+        button.classList.toggle("listening", on);
+        button.setAttribute("aria-pressed", String(on));
+        button.title = on ? "Listening… click to stop" : "Speak a message (click again to stop)";
+
+        document.querySelector(".core-stage").classList.toggle("listening", on);
+        $("core-state").textContent = on ? "LISTENING" : chatBusy ? "THINKING" : "STANDING BY";
+        $("message").placeholder = on
+          ? "Listening… speak now"
+          : "Enter a command or ask a question...";
+      }
+
+      const VOICE_ERRORS = {
+        "not-allowed": "Microphone access is blocked. Allow it in the browser's address bar (site settings) and try again.",
+        "service-not-allowed": "This browser doesn't allow speech recognition here. Try Chrome or Edge.",
+        "audio-capture": "No microphone was found.",
+        "network": "Speech recognition needs an internet connection (the browser sends the audio to its speech service).",
+        "language-not-supported": "Speech recognition doesn't support that language in this browser.",
+      };
+
+      function startListening() {
+        if (!Recognition || listening || chatBusy) return;
+
+        stopSpeaking();
+
+        const input = $("message");
+        const typedBefore = input.value.trim();
+        let finalText = "";
+
+        recognizer = new Recognition();
+        recognizer.lang = $("voice-lang").value || "en-US";
+        recognizer.interimResults = true;
+        recognizer.continuous = false;
+        recognizer.maxAlternatives = 1;
+
+        recognizer.onresult = (event) => {
+          let interim = "";
+          finalText = "";
+
+          for (const result of event.results) {
+            if (result.isFinal) finalText += result[0].transcript;
+            else interim += result[0].transcript;
+          }
+
+          // Words appear in the message box while you speak.
+          input.value = [typedBefore, finalText, interim].filter(Boolean).join(" ").trim();
+        };
+
+        recognizer.onerror = (event) => {
+          if (event.error === "no-speech" || event.error === "aborted") return;
+
+          // The browser has the feature but can't reach its speech
+          // service (Brave, Opera, ...): use Gemini from now on.
+          if ((event.error === "network" || event.error === "service-not-allowed") && canRecord) {
+            useGeminiVoice();
+            addMessage(
+              "assistant",
+              "This browser can't reach its speech service, so I've switched to " +
+                "transcribing your voice with Gemini. Click 🎤 again and speak.",
+            );
+            return;
+          }
+
+          addMessage("assistant", VOICE_ERRORS[event.error] || "Voice input stopped: " + event.error);
+        };
+
+        recognizer.onend = () => {
+          setListening(false);
+          recognizer = null;
+
+          // Speaking a message sends it, like pressing Enter.
+          if (finalText.trim() && input.value.trim()) {
+            sendSpokenMessage();
+          } else {
+            input.focus();
+          }
+        };
+
+        try {
+          recognizer.start();
+          setListening(true);
+        } catch (e) {
+          setListening(false);
+        }
+      }
+
+      /* Listening, Gemini version
+         For browsers whose speech recognition is missing or blocked
+         (Brave, Firefox, ...): the page records the microphone itself and
+         the server turns the recording into text with Gemini. */
+      const canRecord = Boolean(
+        navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder,
+      );
+      const VOICE_ENGINE = "cortana.voice.engine";
+
+      // Brave has the browser feature but blocks Google's service behind it.
+      let voiceEngine =
+        localStorage.getItem(VOICE_ENGINE) ||
+        (Recognition && !navigator.brave ? "browser" : "gemini");
+
+      if (voiceEngine === "gemini" && !canRecord) voiceEngine = "browser";
+      if (voiceEngine === "browser" && !Recognition) voiceEngine = "gemini";
+
+      function useGeminiVoice() {
+        voiceEngine = "gemini";
+        localStorage.setItem(VOICE_ENGINE, "gemini");
+      }
+
+      let recorder = null;
+      let transcribing = false;
+
+      const SPEECH_LEVEL = 0.02;      // microphone level that counts as a voice
+      const PAUSE_TO_STOP = 1600;     // ms of quiet after speaking: done
+      const NOTHING_SAID_STOP = 8000; // ms without any voice: give up
+      const MAX_RECORDING = 60000;    // ms
+
+      async function startRecording() {
+        if (listening || transcribing || chatBusy) return;
+
+        stopSpeaking();
+
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true },
+          });
+        } catch (e) {
+          const reason =
+            e.name === "NotAllowedError" ? "not-allowed"
+            : e.name === "NotFoundError" ? "audio-capture"
+            : null;
+          addMessage("assistant", VOICE_ERRORS[reason] || "I couldn't start the microphone: " + e.message);
+          return;
+        }
+
+        const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"]
+          .find((t) => MediaRecorder.isTypeSupported(t));
+
+        const chunks = [];
+        const started = Date.now();
+        let heardVoice = false;
+        let loudFrames = 0;
+        let lastSound = started;
+        let cancelled = false;
+
+        const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+        recorder = rec;
+
+        // Stopping twice throws, and the timer, the button and Esc can
+        // all try to stop it.
+        rec.finish = () => {
+          if (rec.state === "recording") rec.stop();
+        };
+
+        rec.ondataavailable = (event) => {
+          if (event.data.size) chunks.push(event.data);
+        };
+
+        // A level meter: stops by itself when you pause, and tells
+        // silence apart from speech (Gemini can invent words for silence).
+        const audioContext = new AudioContext();
+        const analyser = audioContext.createAnalyser();
+        analyser.fftSize = 1024;
+        audioContext.createMediaStreamSource(stream).connect(analyser);
+        const samples = new Float32Array(analyser.fftSize);
+
+        const meter = setInterval(() => {
+          analyser.getFloatTimeDomainData(samples);
+          let sum = 0;
+          for (const s of samples) sum += s * s;
+          const level = Math.sqrt(sum / samples.length);
+          const now = Date.now();
+
+          if (level > SPEECH_LEVEL) {
+            loudFrames++;
+            lastSound = now;
+            if (loudFrames >= 3) heardVoice = true;
+          }
+
+          if (
+            (heardVoice && now - lastSound > PAUSE_TO_STOP) ||
+            (!heardVoice && now - started > NOTHING_SAID_STOP) ||
+            now - started > MAX_RECORDING
+          ) {
+            rec.finish();
+          }
+        }, 100);
+
+        rec.cancel = () => {
+          cancelled = true;
+          rec.finish();
+        };
+
+        rec.onstop = async () => {
+          clearInterval(meter);
+          stream.getTracks().forEach((track) => track.stop());
+          audioContext.close();
+          recorder = null;
+          setListening(false);
+
+          if (cancelled) return;
+
+          if (!heardVoice) {
+            $("message").placeholder = "I didn't hear anything. Click 🎤 and try again.";
+            return;
+          }
+
+          await transcribeRecording(new Blob(chunks, { type: type || "audio/webm" }));
+        };
+
+        rec.start(250);
+        setListening(true);
+        $("message").placeholder = "Listening… (stops when you pause)";
+      }
+
+      async function transcribeRecording(blob) {
+        const input = $("message");
+        const button = $("mic-button");
+
+        transcribing = true;
+        button.disabled = true;
+        input.placeholder = "Turning your voice into text…";
+        $("core-state").textContent = "TRANSCRIBING";
+
+        try {
+          const form = new FormData();
+          form.append("audio", blob, "voice." + (blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm"));
+          form.append("language", $("voice-lang").value || "");
+
+          const r = await fetch("/api/transcribe", { method: "POST", body: form });
+          const d = await r.json().catch(() => ({}));
+
+          if (!r.ok) throw new Error(d.error || "Transcription failed.");
+
+          if (!d.text) {
+            input.placeholder = "I didn't catch any words. Click 🎤 and try again.";
+            return;
+          }
+
+          input.value = [input.value.trim(), d.text].filter(Boolean).join(" ");
+          sendSpokenMessage(); // speaking a message sends it
+        } catch (e) {
+          addMessage("assistant", e.message);
+        } finally {
+          transcribing = false;
+          button.disabled = false;
+          if (!chatBusy) {
+            $("core-state").textContent = "STANDING BY";
+            input.placeholder = "Enter a command or ask a question...";
+          }
+        }
+      }
+
+      $("mic-button").addEventListener("click", () => {
+        if (listening && recognizer) {
+          recognizer.stop(); // ends the turn; what was heard is sent
+        } else if (listening && recorder) {
+          recorder.finish(); // ends the recording; it is transcribed and sent
+        } else if (voiceEngine === "gemini") {
+          startRecording();
+        } else {
+          startListening();
+        }
+      });
+
+      // Escape cancels listening without sending.
+      document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !listening) return;
+
+        if (recognizer) {
+          recognizer.onend = () => setListening(false);
+          recognizer.abort();
+        } else if (recorder) {
+          recorder.cancel();
+        }
+      });
+
+      $("voice-lang").addEventListener("change", (event) => {
+        localStorage.setItem(VOICE_SETTINGS.lang, event.target.value);
+        renderVoiceOptions();
+      });
+
+      /* Voice setup */
+      $("voice-lang").value = localStorage.getItem(VOICE_SETTINGS.lang) || "en-US";
+
+      if (!Recognition && !canRecord) {
+        $("mic-button").disabled = true;
+        $("mic-button").title = "This browser can't use the microphone";
+      }
+
+      renderSpeakToggle();
+      renderVoiceOptions();
+
+      // Browsers load their voice list a moment after the page.
+      if (synth) synth.addEventListener("voiceschanged", renderVoiceOptions);
+
       /* CHAT REQUEST */
       $("chat-form").addEventListener("submit", async (event) => {
         event.preventDefault();
+
+        // Was this message spoken? Read once, so it never carries over
+        // to a later typed message.
+        const byVoice = sentByVoice;
+        sentByVoice = false;
 
         const sendButton = $("send-button");
         const messageInput = $("message");
@@ -1350,6 +1987,12 @@
         // Failed uploads are dropped; sent ones leave the composer.
         pendingFiles = [];
         renderPendingFiles();
+
+        // A new message interrupts whatever she was still saying. Her
+        // reply is spoken if this message was spoken, or if "Read
+        // replies" is on.
+        stopSpeaking();
+        speakThisTurn = speakReplies || byVoice;
 
         // LOCK THE COMPOSER (and the chat list, so the reply can't
         // land in a different chat)
@@ -1429,6 +2072,7 @@
 
           replyText += text;
           replyBox.querySelector("p").textContent = replyText;
+          feedSpeech(text);
 
           coreStage.classList.remove("thinking");
           coreStage.classList.add("speaking");
@@ -1507,12 +2151,16 @@
               "assistant",
               d.reply || "No response received.",
             );
+            feedSpeech((d.reply || "") + " ");
           } else if (d.is_status) {
             // Something went wrong after part of the reply was shown.
             addMessage("assistant", d.reply);
+            feedSpeech(" " + d.reply + " ");
           } else if (d.reply) {
             replyBox.querySelector("p").textContent = d.reply;
           }
+
+          flushSpeech();
 
           addSources(replyBox, d.actions);
 
@@ -1557,11 +2205,18 @@
             coreStage.classList.remove("error");
           }
 
-          // RETURN TO STANDBY
-          coreStage.classList.remove("thinking", "speaking");
+          // RETURN TO STANDBY (unless she's still reading the reply aloud;
+          // the voice resets the HUD when it finishes)
+          coreStage.classList.remove("thinking");
           chatPanel.classList.remove("processing");
 
-          $("core-state").textContent = "STANDING BY";
+          if (speechPending) {
+            coreStage.classList.add("speaking");
+            $("core-state").textContent = "SPEAKING";
+          } else {
+            coreStage.classList.remove("speaking");
+            $("core-state").textContent = "STANDING BY";
+          }
 
           refreshStatus();
         }

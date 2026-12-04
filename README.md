@@ -64,6 +64,19 @@ available to you, replace it with one listed in Google AI Studio.
   assistant can open them again later in the same chat. Accepted: the file
   types it can read (text, PDF, Word `.docx`, images), max 25 MB; scripts and
   programs are refused.
+- **Voice:** click 🎤 and speak; your words appear as you talk and are sent
+  when you stop (Esc cancels). A spoken message always gets a spoken reply;
+  turn on **Read replies** to also hear replies to typed messages. She speaks
+  while the reply streams in, always in a **female voice** (male
+  voices are never used). Pick the voice and the language you speak in the
+  bar under the chat. Edge offers the most natural voices (Aria, Jenny, Ava).
+  In Chrome and Edge, the browser's own speech recognition is used (your
+  words appear live; the audio goes to Google or Microsoft). In **Brave** and
+  other browsers without a working one, the page records your voice and
+  Gemini turns it into text (`/api/transcribe`; uses a little API quota); it
+  stops by itself when you pause, and silence is never sent. Edge's "online"
+  voices send the reply text to Microsoft; Windows' own voice (Zira) works
+  offline.
 - **Approvals:** read-only tools run immediately. Tools that change or send
   something (risk level `write` or `external`) show an approval card in chat
   and on the **Actions** page, and run only after you approve. Requests expire
@@ -78,7 +91,8 @@ available to you, replace it with one listed in Google AI Studio.
 
 - Keep `.env` private. Never share your API key or commit `.env` to source control.
 - The server binds to 127.0.0.1, so it is only available on this computer by default.
-- This app does not control your mouse, keyboard, files, email, or other apps.
+- This app does not control your mouse, keyboard, email, or other apps, and
+  its file access is limited to the one files folder.
 - Requests that change anything must come from the app's own page (a custom
   header and Host check block other websites from sending them).
 
