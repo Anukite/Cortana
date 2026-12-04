@@ -40,8 +40,12 @@ available to you, replace it with one listed in Google AI Studio.
 
 ## Features
 
-- **Chat** with the last 12 messages as context. Replies stream in as they
-  are written, with a status line while a tool runs ("Search the web for …").
+- **Chats:** separate conversations in the sidebar. Each chat uses only its
+  own last 12 messages as context; long-term memory works across all of them.
+  New chats get a short title automatically; rename or delete them with the
+  ✎ / ✕ buttons. History saved before chats existed is in "Earlier chats".
+- **Streaming:** replies appear as they are written, with a status line
+  while a tool runs ("Search the web for …").
 - **Tools:** system stats, current time, memory search, web search (with
   source links under replies), opening web pages, and files. The model can
   only call tools registered in `assistant/builtin_tools.py`.

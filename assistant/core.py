@@ -171,6 +171,12 @@ def is_status_reply(item):
 # How many times the model may call tools within one reply.
 MAX_TOOL_ROUNDS = 4
 
+TITLE_PROMPT = (
+    "Write a short title (2 to 6 words) for a chat that starts with the "
+    "exchange below. Use the language of the user's message. Reply with "
+    "the title only: no quotes, no punctuation at the end."
+)
+
 memory_executor = ThreadPoolExecutor(
     max_workers=1,
     thread_name_prefix="assistant-memory"
@@ -398,7 +404,7 @@ class AssistantCore:
     # TOOL EXECUTION
     # -------------------------
 
-    def run_tool_call(self, name, arguments):
+    def run_tool_call(self, name, arguments, conversation_id=None):
         """
         Handle one tool call from the model. Every call is logged.
 
@@ -419,7 +425,7 @@ class AssistantCore:
             }
             action_id = self.actions.log(
                 name, "unknown", arguments, f"Unknown tool: {name}",
-                "invalid", result
+                "invalid", result, conversation_id
             )
             return result, self.actions.get(action_id)
 
@@ -432,7 +438,7 @@ class AssistantCore:
             action_id = self.actions.log(
                 name, tool.risk, arguments, tool.describe(arguments)
                 if isinstance(arguments, dict) else name,
-                "invalid", result
+                "invalid", result, conversation_id
             )
             return result, self.actions.get(action_id)
 
@@ -440,7 +446,8 @@ class AssistantCore:
 
         if tool.needs_approval:
             action_id = self.actions.log(
-                name, tool.risk, arguments, summary, "pending"
+                name, tool.risk, arguments, summary, "pending",
+                conversation_id=conversation_id
             )
             result = {
                 "status": "awaiting_approval",
@@ -454,7 +461,8 @@ class AssistantCore:
 
         result, status = self._execute(tool, arguments)
         action_id = self.actions.log(
-            name, tool.risk, arguments, summary, status, result
+            name, tool.risk, arguments, summary, status, result,
+            conversation_id
         )
         return result, self.actions.get(action_id)
 
@@ -508,7 +516,8 @@ class AssistantCore:
         self.memory.add(
             "assistant",
             f"[Action #{action_id} {outcome}: {action['summary']}. "
-            f"Result: {json.dumps(result, default=str)[:300]}]"
+            f"Result: {json.dumps(result, default=str)[:300]}]",
+            self._action_conversation(action)
         )
 
         return self.actions.get(action_id)
@@ -525,15 +534,48 @@ class AssistantCore:
         self.memory.add(
             "assistant",
             f"[Action #{action_id} was rejected by the user and did not "
-            f"happen: {action['summary']}]"
+            f"happen: {action['summary']}]",
+            self._action_conversation(action)
         )
 
         return action
+
+    def _action_conversation(self, action):
+        """The chat an action came from, if it still exists."""
+
+        chat_id = action.get("conversation_id")
+
+        if chat_id and self.memory.get_conversation(chat_id):
+            return chat_id
+
+        return None
 
     # -------------------------
     # MEMORY INTELLIGENCE
     # -------------------------
     
+    def name_conversation_in_background(self, conversation_id, message, reply):
+        """Give a new chat a short title based on its first exchange."""
+
+        try:
+            response = self.generate_with_recovery(
+                contents=[types.Content(role="user", parts=[types.Part.from_text(
+                    text=f"User: {message[:1000]}\n\nAssistant: {reply[:1000]}"
+                )])],
+                config=types.GenerateContentConfig(system_instruction=TITLE_PROMPT),
+                task_name="chat title"
+            )
+
+            lines = (response.text or "").strip().splitlines()
+
+            if lines:
+                self.memory.rename_conversation(
+                    conversation_id, lines[0], auto=True
+                )
+
+        except Exception as error:
+            print(f"Chat title failed: {error}")
+
     def process_memories_in_background(self, user_message):
 
         # Runs on the single memory worker thread and reuses this
@@ -822,7 +864,7 @@ If nothing is worth remembering:
     # CONVERSATION + TOOL CALLING
     # -------------------------
 
-    def respond(self, message):
+    def respond(self, message, conversation_id=None):
         """
         Answer a message and return the finished result in one piece.
         Runs exactly the same steps as respond_stream().
@@ -830,7 +872,7 @@ If nothing is worth remembering:
 
         final = None
 
-        for event in self.respond_stream(message):
+        for event in self.respond_stream(message, conversation_id):
             if event["type"] == "done":
                 final = event
 
@@ -838,7 +880,7 @@ If nothing is worth remembering:
         final.pop("type")
         return final
 
-    def respond_stream(self, message):
+    def respond_stream(self, message, conversation_id=None):
         """
         Answer a message, yielding events as they happen:
 
@@ -859,10 +901,15 @@ If nothing is worth remembering:
         turn_actions = []
         spoken = []
 
+        # Which chat this message belongs to (the latest one if not given).
+        if conversation_id is None:
+            conversation_id = self.memory.latest_conversation_id()
+
         def done(payload, is_status=False):
             payload["type"] = "done"
             payload["actions"] = turn_actions
             payload["is_status"] = is_status
+            payload["conversation_id"] = conversation_id
             return payload
 
         if not self.is_configured():
@@ -874,7 +921,9 @@ If nothing is worth remembering:
         # they were filtered, so those are left out here.
         recent = [
             item
-            for item in self.memory.recent(limit=11)
+            for item in self.memory.recent(
+                limit=11, conversation_id=conversation_id
+            )
             if not is_status_reply(item)
         ]
         recent.append({"role": "user", "content": message})
@@ -949,7 +998,9 @@ If nothing is worth remembering:
                         "text": tool.describe(arguments) if tool else call.name
                     }
 
-                    result, action = self.run_tool_call(call.name, arguments)
+                    result, action = self.run_tool_call(
+                        call.name, arguments, conversation_id
+                    )
                     turn_actions.append(action)
 
                     yield {"type": "action", "action": action}
@@ -979,8 +1030,19 @@ If nothing is worth remembering:
             return
 
         # Success: store the exchange as a pair.
-        self.memory.add("user", message)
-        self.memory.add("assistant", reply)
+        chat = self.memory.get_conversation(conversation_id)
+        first_exchange = chat is not None and chat["message_count"] == 0
+
+        self.memory.add("user", message, conversation_id)
+        self.memory.add("assistant", reply, conversation_id)
+
+        if first_exchange:
+            # A quick title now; a better one is written in the background.
+            self.memory.rename_conversation(conversation_id, message, auto=True)
+            memory_executor.submit(
+                self.name_conversation_in_background,
+                conversation_id, message, reply
+            )
 
         memory_executor.submit(self.process_memories_in_background, message)
 

@@ -442,6 +442,122 @@
           display: none;
         }
       }
+
+      /* CHAT LIST */
+      .chat-label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 22px;
+      }
+
+      .new-chat-button {
+        border: 1px solid var(--line);
+        background: #0a1c2b;
+        color: var(--cyan);
+        border-radius: 6px;
+        padding: 4px 9px;
+        font: 600 12px Rajdhani;
+        letter-spacing: 0.5px;
+        cursor: pointer;
+      }
+
+      .new-chat-button:hover {
+        border-color: var(--cyan);
+      }
+
+      .chat-list {
+        max-height: 34vh;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .chat-list .empty {
+        color: var(--muted);
+        font-size: 13px;
+        padding: 4px 10px;
+      }
+
+      .chat-item {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        padding: 2px 4px 2px 0;
+      }
+
+      .chat-item.active {
+        background: #0c2637;
+        border-color: #17445a;
+        box-shadow: inset 2px 0 var(--cyan);
+      }
+
+      .chat-open {
+        flex: 1;
+        min-width: 0;
+        background: none;
+        border: 0;
+        color: #a9c2d1;
+        text-align: left;
+        padding: 7px 10px;
+        font: 600 14px Rajdhani;
+        cursor: pointer;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .chat-item.active .chat-open {
+        color: #eafaff;
+      }
+
+      .chat-tool {
+        background: none;
+        border: 0;
+        color: #557284;
+        cursor: pointer;
+        font-size: 13px;
+        padding: 3px 5px;
+        border-radius: 4px;
+        visibility: hidden;
+      }
+
+      .chat-item:hover .chat-tool,
+      .chat-item.active .chat-tool,
+      .chat-tool:focus-visible {
+        visibility: visible;
+      }
+
+      .chat-tool:hover {
+        color: var(--cyan);
+        background: #0f2b3d;
+      }
+
+      .chat-list.busy .chat-item {
+        opacity: 0.55;
+        pointer-events: none;
+      }
+
+      .message.note {
+        opacity: 0.65;
+        font-size: 0.9em;
+      }
+
+      /* Small screens hide the sidebar labels; keep the chat controls. */
+      @media (max-width: 650px) {
+        .sidebar .chat-label {
+          display: flex;
+          margin-top: 12px;
+          padding-bottom: 6px;
+        }
+
+        .chat-list {
+          max-height: 22vh;
+        }
+      }
     </style>
   </head>
 
@@ -480,6 +596,15 @@
         <button class="nav" data-panel="WEB">
           <span>◎</span> Web Intelligence <i>PLANNED</i>
         </button>
+
+        <div class="nav-label chat-label">
+          <span>CHATS</span>
+          <button type="button" id="new-chat" class="new-chat-button">
+            + New chat
+          </button>
+        </div>
+
+        <div id="chat-list" class="chat-list" aria-label="Saved chats"></div>
 
         <div class="sidebar-bottom">
           <div class="mini-status">
@@ -955,7 +1080,10 @@
         const message = messageInput.value.trim();
         if (!message) return;
 
-        // LOCK THE COMPOSER
+        // LOCK THE COMPOSER (and the chat list, so the reply can't
+        // land in a different chat)
+        setChatBusy(true);
+        const startedNewChat = currentChat === null;
         sendButton.disabled = true;
         messageInput.disabled = true;
         messageInput.placeholder = ASSISTANT_NAME + " is processing...";
@@ -1039,8 +1167,14 @@
           const r = await fetch("/api/chat/stream", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ message }),
+            body: JSON.stringify({ message, conversation_id: currentChat }),
           });
+
+          if (r.status === 404) {
+            // The chat was deleted (maybe in another tab): start fresh.
+            currentChat = null;
+            loadChats();
+          }
 
           if (!r.ok || !r.body) {
             throw new Error("Chat request failed.");
@@ -1076,6 +1210,17 @@
 
           if (!d) {
             throw new Error("The reply stream ended early.");
+          }
+
+          if (d.conversation_id) {
+            currentChat = d.conversation_id;
+          }
+
+          loadChats();
+
+          if (startedNewChat) {
+            // The chat's proper title is written in the background.
+            setTimeout(loadChats, 6000);
           }
 
           typingIndicator.remove();
@@ -1143,6 +1288,7 @@
 
           refreshStatus();
         }
+        setChatBusy(false);
         sendButton.disabled = false;
         messageInput.disabled = false;
         messageInput.placeholder = "Enter a command or ask a question...";
@@ -1826,7 +1972,189 @@
 
       $("refresh-actions").addEventListener("click", () => loadActions());
 
+      /* CHATS
+         currentChat is the open chat's id, or null for a new chat that
+         is created on the server when its first message is sent. */
+      let currentChat = null;
+      let chatList = [];
+      let chatBusy = false;
+
+      const greetingHTML = $("conversation").innerHTML;
+
+      function setChatBusy(busy) {
+        chatBusy = busy;
+        $("chat-list").classList.toggle("busy", busy);
+        $("new-chat").disabled = busy;
+      }
+
+      function renderChatList() {
+        const list = $("chat-list");
+        list.replaceChildren();
+
+        if (!chatList.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "No saved chats yet.";
+          list.append(empty);
+          return;
+        }
+
+        chatList.forEach((chat) => {
+          const item = document.createElement("div");
+          item.className = "chat-item";
+          item.classList.toggle("active", chat.id === currentChat);
+
+          const open = document.createElement("button");
+          open.type = "button";
+          open.className = "chat-open";
+          open.textContent = chat.title;
+          open.title = chat.title;
+          open.addEventListener("click", () => openChat(chat.id));
+
+          const rename = document.createElement("button");
+          rename.type = "button";
+          rename.className = "chat-tool";
+          rename.textContent = "✎";
+          rename.title = "Rename chat";
+          rename.setAttribute("aria-label", "Rename " + chat.title);
+          rename.addEventListener("click", () => renameChat(chat));
+
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "chat-tool";
+          remove.textContent = "✕";
+          remove.title = "Delete chat";
+          remove.setAttribute("aria-label", "Delete " + chat.title);
+          remove.addEventListener("click", () => deleteChat(chat));
+
+          item.append(open, rename, remove);
+          list.append(item);
+        });
+      }
+
+      async function loadChats() {
+        try {
+          const r = await fetch("/api/conversations");
+          if (!r.ok) return;
+          chatList = (await r.json()).conversations || [];
+          renderChatList();
+        } catch (e) {
+          // The list refreshes again after the next message.
+        }
+      }
+
+      function startNewChat() {
+        if (chatBusy) return;
+        currentChat = null;
+        $("conversation").innerHTML = greetingHTML;
+        renderChatList();
+        showPanel("CORE");
+        $("message").focus();
+      }
+
+      function addHistoryMessage(item) {
+        const role = item.role === "user" ? "user" : "assistant";
+        const box = addMessage(role, item.content);
+
+        // Notes about approved or rejected actions.
+        if (role === "assistant" && item.content.startsWith("[Action #")) {
+          box.classList.add("note");
+        }
+      }
+
+      async function openChat(chatId) {
+        if (chatBusy) return;
+
+        try {
+          const r = await fetch("/api/conversations/" + chatId);
+
+          if (!r.ok) {
+            await loadChats();
+            return;
+          }
+
+          const d = await r.json();
+
+          currentChat = chatId;
+          $("conversation").replaceChildren();
+
+          if (!d.messages.length) {
+            $("conversation").innerHTML = greetingHTML;
+          }
+
+          d.messages.forEach(addHistoryMessage);
+
+          // Requests in this chat that still wait for an answer.
+          d.pending
+            .slice()
+            .reverse()
+            .forEach((action) => {
+              $("conversation").appendChild(createActionCard(action));
+            });
+
+          $("conversation").scrollTop = $("conversation").scrollHeight;
+          renderChatList();
+          showPanel("CORE");
+        } catch (e) {
+          addMessage("assistant", "I couldn't load that chat.");
+        }
+      }
+
+      async function renameChat(chat) {
+        if (chatBusy) return;
+
+        const title = prompt("Rename chat:", chat.title);
+        if (title === null || !title.trim()) return;
+
+        const r = await fetch("/api/conversations/" + chat.id, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: title.trim().slice(0, 60) }),
+        });
+
+        if (!r.ok) {
+          alert("Could not rename the chat.");
+        }
+
+        loadChats();
+      }
+
+      async function deleteChat(chat) {
+        if (chatBusy) return;
+
+        if (
+          !confirm(
+            'Delete the chat "' +
+              chat.title +
+              '"? Its messages are removed for good. Long-term memories stay.',
+          )
+        ) {
+          return;
+        }
+
+        const r = await fetch("/api/conversations/" + chat.id, {
+          method: "DELETE",
+        });
+
+        if (!r.ok) {
+          alert("Could not delete the chat.");
+        }
+
+        await loadChats();
+
+        if (chat.id === currentChat) {
+          if (chatList.length) openChat(chatList[0].id);
+          else startNewChat();
+        }
+      }
+
+      $("new-chat").addEventListener("click", startNewChat);
+
       /* INITIALIZE */
+      loadChats().then(() => {
+        if (chatList.length) openChat(chatList[0].id);
+      });
+
       refreshStatus();
       refreshPendingBadge();
 

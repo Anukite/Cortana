@@ -25,6 +25,8 @@ MEMORY_CATEGORIES = {
 
 PORT = 5000
 
+MAX_MESSAGE_LENGTH = 8000
+
 ALLOWED_HOSTS = {
     f"127.0.0.1:{PORT}",
     f"localhost:{PORT}",
@@ -104,22 +106,49 @@ def log_turn(message, result):
 
 
 def read_message():
+    """
+    The message and the chat it belongs to. Without a conversation_id a
+    new chat is started. Returns (message, conversation_id, error).
+    """
+
     data = request.get_json(silent=True) or {}
-    return (data.get("message") or "").strip()
+    message = (data.get("message") or "").strip()
+
+    if not message:
+        return None, None, (jsonify({"error": "Please enter a message."}), 400)
+
+    if len(message) > MAX_MESSAGE_LENGTH:
+        return None, None, (jsonify({
+            "error": f"Messages can be at most {MAX_MESSAGE_LENGTH} characters."
+        }), 400)
+
+    conversation_id = data.get("conversation_id")
+
+    if conversation_id is None:
+        return message, core.memory.create_conversation(), None
+
+    if (
+        not isinstance(conversation_id, int)
+        or isinstance(conversation_id, bool)
+        or not core.memory.get_conversation(conversation_id)
+    ):
+        return None, None, (jsonify({"error": "Chat not found."}), 404)
+
+    return message, conversation_id, None
 
 
 @app.post("/api/chat")
 def chat():
     """The whole reply in one response (kept for scripts and tests)."""
 
-    message = read_message()
+    message, conversation_id, error = read_message()
 
-    if not message:
-        return jsonify({"error": "Please enter a message."}), 400
+    if error:
+        return error
 
     try:
 
-        result = core.respond(message)
+        result = core.respond(message, conversation_id)
         result["activity"] = log_turn(message, result)
 
         return jsonify(result)
@@ -143,15 +172,15 @@ def chat_stream():
     event is always {"type": "done", ...}.
     """
 
-    message = read_message()
+    message, conversation_id, error = read_message()
 
-    if not message:
-        return jsonify({"error": "Please enter a message."}), 400
+    if error:
+        return error
 
     def events():
 
         try:
-            for event in core.respond_stream(message):
+            for event in core.respond_stream(message, conversation_id):
 
                 if event["type"] == "done":
                     event["activity"] = log_turn(message, event)
@@ -166,6 +195,7 @@ def chat_stream():
                 "reply": "The AI request failed. Check the terminal and API configuration.",
                 "is_status": True,
                 "actions": [],
+                "conversation_id": conversation_id,
                 "activity": activity.recent(8)
             }) + "\n"
 
@@ -178,6 +208,59 @@ def chat_stream():
             "X-Accel-Buffering": "no"
         }
     )
+
+
+# -------------------------
+# CONVERSATIONS
+# -------------------------
+
+@app.get("/api/conversations")
+def list_conversations():
+    return jsonify({"conversations": core.memory.list_conversations()})
+
+
+@app.get("/api/conversations/<int:conversation_id>")
+def get_conversation(conversation_id):
+    """One chat with its messages and any actions still awaiting approval."""
+
+    chat = core.memory.get_conversation(conversation_id)
+
+    if not chat:
+        return jsonify({"error": "Chat not found."}), 404
+
+    return jsonify({
+        "conversation": chat,
+        "messages": core.memory.history(
+            limit=200, conversation_id=conversation_id
+        ),
+        "pending": core.actions.pending(conversation_id)
+    })
+
+
+@app.put("/api/conversations/<int:conversation_id>")
+def rename_conversation(conversation_id):
+
+    data = request.get_json(silent=True) or {}
+    title = (data.get("title") or "").strip()
+
+    if not title or len(title) > 60:
+        return jsonify({"error": "A chat name must be 1 to 60 characters."}), 400
+
+    if not core.memory.rename_conversation(conversation_id, title):
+        return jsonify({"error": "Chat not found."}), 404
+
+    return jsonify({"conversation": core.memory.get_conversation(conversation_id)})
+
+
+@app.delete("/api/conversations/<int:conversation_id>")
+def delete_conversation(conversation_id):
+
+    if not core.memory.delete_conversation(conversation_id):
+        return jsonify({"error": "Chat not found."}), 404
+
+    activity.add("CHAT", f"Chat #{conversation_id} deleted")
+
+    return jsonify({"success": True})
 
 
 # -------------------------

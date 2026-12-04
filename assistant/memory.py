@@ -31,6 +31,21 @@ STOPWORDS = {
 }
 
 
+DEFAULT_TITLE = "New chat"
+MAX_TITLE_LENGTH = 60
+
+
+def clean_title(title):
+    """A chat title on one line, without quotes, at most 60 characters."""
+
+    title = re.sub(r"\s+", " ", str(title or "")).strip().strip("\"'`*#").strip()
+
+    if len(title) > MAX_TITLE_LENGTH:
+        title = title[:MAX_TITLE_LENGTH - 1].rstrip() + "…"
+
+    return title or DEFAULT_TITLE
+
+
 class MemoryStore:
 
     def __init__(self):
@@ -53,6 +68,56 @@ class MemoryStore:
                     created_at TEXT NOT NULL
                 )
             """)
+
+            # CONVERSATIONS: each chat has its own messages and context.
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    title_is_auto INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+
+            message_columns = {
+                row["name"]
+                for row in db.execute("PRAGMA table_info(messages)").fetchall()
+            }
+
+            if "conversation_id" not in message_columns:
+                db.execute("""
+                    ALTER TABLE messages
+                    ADD COLUMN conversation_id INTEGER
+                """)
+
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_messages_conversation
+                ON messages (conversation_id, id)
+            """)
+
+            # Messages saved before conversations existed become one
+            # chat, so nothing is lost.
+            orphans = db.execute("""
+                SELECT MIN(created_at) AS first, MAX(created_at) AS last,
+                       COUNT(*) AS count
+                FROM messages WHERE conversation_id IS NULL
+            """).fetchone()
+
+            if orphans["count"]:
+                cursor = db.execute(
+                    """
+                    INSERT INTO conversations
+                    (title, title_is_auto, created_at, updated_at)
+                    VALUES ('Earlier chats', 0, ?, ?)
+                    """,
+                    (orphans["first"], orphans["last"])
+                )
+                db.execute(
+                    "UPDATE messages SET conversation_id = ? "
+                    "WHERE conversation_id IS NULL",
+                    (cursor.lastrowid,)
+                )
 
             db.execute("""
                 CREATE TABLE IF NOT EXISTS memories (
@@ -132,22 +197,131 @@ class MemoryStore:
         return datetime.now(timezone.utc).isoformat()
 
     # -------------------------
+    # CONVERSATIONS
+    # -------------------------
+
+    def create_conversation(self, title=DEFAULT_TITLE):
+
+        now = self.now()
+
+        with self.connect() as db:
+            cursor = db.execute(
+                """
+                INSERT INTO conversations
+                (title, title_is_auto, created_at, updated_at)
+                VALUES (?, 1, ?, ?)
+                """,
+                (clean_title(title), now, now)
+            )
+            return cursor.lastrowid
+
+    def get_conversation(self, conversation_id):
+
+        with self.connect() as db:
+            row = db.execute(
+                """
+                SELECT c.*, (
+                    SELECT COUNT(*) FROM messages m
+                    WHERE m.conversation_id = c.id
+                ) AS message_count
+                FROM conversations c WHERE c.id = ?
+                """,
+                (conversation_id,)
+            ).fetchone()
+
+        return dict(row) if row else None
+
+    def list_conversations(self, limit=100):
+        """Chats, most recently used first."""
+
+        with self.connect() as db:
+            rows = db.execute(
+                """
+                SELECT c.*, (
+                    SELECT COUNT(*) FROM messages m
+                    WHERE m.conversation_id = c.id
+                ) AS message_count
+                FROM conversations c
+                ORDER BY c.updated_at DESC, c.id DESC
+                LIMIT ?
+                """,
+                (limit,)
+            ).fetchall()
+
+        return [dict(row) for row in rows]
+
+    def latest_conversation_id(self, create=True):
+        """The most recently used chat (one is created if there is none)."""
+
+        chats = self.list_conversations(limit=1)
+
+        if chats:
+            return chats[0]["id"]
+
+        return self.create_conversation() if create else None
+
+    def rename_conversation(self, conversation_id, title, auto=False):
+        """
+        Rename a chat. An automatic title (auto=True) never replaces a
+        name the user chose. Returns True if the chat was renamed.
+        """
+
+        query = "UPDATE conversations SET title = ?, title_is_auto = ? WHERE id = ?"
+
+        if auto:
+            query += " AND title_is_auto = 1"
+
+        with self.connect() as db:
+            cursor = db.execute(
+                query, (clean_title(title), 1 if auto else 0, conversation_id)
+            )
+            return cursor.rowcount > 0
+
+    def delete_conversation(self, conversation_id):
+
+        with self.connect() as db:
+            db.execute(
+                "DELETE FROM messages WHERE conversation_id = ?",
+                (conversation_id,)
+            )
+            cursor = db.execute(
+                "DELETE FROM conversations WHERE id = ?",
+                (conversation_id,)
+            )
+            return cursor.rowcount > 0
+
+    # -------------------------
     # CONVERSATION MEMORY
     # -------------------------
 
-    def add(self, role, content):
+    def add(self, role, content, conversation_id=None):
+        """Store a message in a chat (the latest one if none is given)."""
+
+        if conversation_id is None:
+            conversation_id = self.latest_conversation_id()
+
+        now = self.now()
 
         with self.connect() as db:
 
             db.execute(
                 """
-                INSERT INTO messages (role, content, created_at)
-                VALUES (?, ?, ?)
+                INSERT INTO messages
+                (role, content, created_at, conversation_id)
+                VALUES (?, ?, ?, ?)
                 """,
-                (role, content, self.now())
+                (role, content, now, conversation_id)
+            )
+            db.execute(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                (now, conversation_id)
             )
 
-    def recent(self, limit=12):
+    def recent(self, limit=12, conversation_id=None):
+        """The last messages of one chat (the latest one if none is given)."""
+
+        if conversation_id is None:
+            conversation_id = self.latest_conversation_id(create=False)
 
         with self.connect() as db:
 
@@ -155,10 +329,11 @@ class MemoryStore:
                 """
                 SELECT role, content
                 FROM messages
+                WHERE conversation_id = ?
                 ORDER BY id DESC
                 LIMIT ?
                 """,
-                (limit,)
+                (conversation_id, limit)
             ).fetchall()
 
         return [
@@ -183,18 +358,23 @@ class MemoryStore:
 
         return [dict(row) for row in rows]
 
-    def history(self, limit=100, offset=0):
+    def history(self, limit=100, offset=0, conversation_id=None):
+        """Stored messages, oldest first: one chat's, or all of them."""
+
+        where = "" if conversation_id is None else "WHERE conversation_id = ?"
+        params = () if conversation_id is None else (conversation_id,)
 
         with self.connect() as db:
 
             rows = db.execute(
-                """
-                SELECT id, role, content, created_at
+                f"""
+                SELECT id, role, content, created_at, conversation_id
                 FROM messages
+                {where}
                 ORDER BY id DESC
                 LIMIT ? OFFSET ?
                 """,
-                (limit, offset)
+                params + (limit, offset)
             ).fetchall()
 
         return [dict(row) for row in reversed(rows)]

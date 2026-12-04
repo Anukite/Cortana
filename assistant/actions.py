@@ -78,6 +78,18 @@ class ActionStore:
                 ON tool_actions (status)
             """)
 
+            # Which chat asked for the action (so approval notes and
+            # cards go back to that chat). Empty for older actions.
+            columns = {
+                row["name"]
+                for row in db.execute("PRAGMA table_info(tool_actions)").fetchall()
+            }
+
+            if "conversation_id" not in columns:
+                db.execute(
+                    "ALTER TABLE tool_actions ADD COLUMN conversation_id INTEGER"
+                )
+
     @staticmethod
     def _row(row):
         if row is None:
@@ -90,7 +102,8 @@ class ActionStore:
         )
         return item
 
-    def log(self, tool, risk, arguments, summary, status, result=None):
+    def log(self, tool, risk, arguments, summary, status, result=None,
+            conversation_id=None):
 
         now = _now().isoformat()
         finished = status not in ("pending", "running")
@@ -101,8 +114,8 @@ class ActionStore:
                 """
                 INSERT INTO tool_actions
                 (tool, risk, arguments, summary, status, result,
-                 created_at, resolved_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 created_at, resolved_at, conversation_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     tool,
@@ -112,7 +125,8 @@ class ActionStore:
                     status,
                     _to_json(result) if result is not None else None,
                     now,
-                    now if finished else None
+                    now if finished else None,
+                    conversation_id
                 )
             )
 
@@ -216,17 +230,22 @@ class ActionStore:
                 (status, _to_json(result), _now().isoformat(), action_id)
             )
 
-    def pending(self):
+    def pending(self, conversation_id=None):
+        """Actions waiting for approval: all of them, or one chat's."""
 
         self.expire_old()
 
+        where = "" if conversation_id is None else "AND conversation_id = ?"
+        params = () if conversation_id is None else (conversation_id,)
+
         with self.connect() as db:
             rows = db.execute(
-                """
+                f"""
                 SELECT * FROM tool_actions
-                WHERE status = 'pending'
+                WHERE status = 'pending' {where}
                 ORDER BY id DESC
-                """
+                """,
+                params
             ).fetchall()
 
         return [self._row(row) for row in rows]
