@@ -1,0 +1,1123 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>J.A.R.V.I.S. | Central Command</title>
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='style.css') }}"
+    />
+
+    <style>
+      /* MEMORY MANAGEMENT CENTER */
+      .memory-view {
+        display: none;
+        padding: 20px;
+        grid-column: 1 / -1;
+      }
+
+      .memory-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        margin: 20px 0;
+      }
+
+      .memory-toolbar select,
+      .memory-form input,
+      .memory-form select,
+      .memory-form textarea {
+        background: #101e2b;
+        color: #d9f5ff;
+        border: 1px solid #28516a;
+        border-radius: 5px;
+        padding: 11px;
+        font: inherit;
+        width: 100%;
+        box-sizing: border-box;
+      }
+
+      .memory-form {
+        display: grid;
+        gap: 12px;
+        margin-bottom: 24px;
+        padding: 18px;
+        background: rgba(10, 30, 45, 0.65);
+        border: 1px solid #28516a;
+        border-radius: 8px;
+      }
+
+      .memory-form textarea {
+        min-height: 85px;
+        resize: vertical;
+      }
+
+      .memory-button {
+        padding: 10px 16px;
+        border: 1px solid #3285a5;
+        border-radius: 5px;
+        background: #12364a;
+        color: #d9f5ff;
+        cursor: pointer;
+        font: inherit;
+      }
+
+      .memory-button:hover {
+        background: #1b526c;
+      }
+
+      .memory-button.danger {
+        border-color: #914b55;
+        background: #48242c;
+      }
+
+      .memory-button.danger:hover {
+        background: #71313d;
+      }
+
+      .memory-list {
+        display: grid;
+        gap: 12px;
+      }
+
+      .memory-card {
+        padding: 16px;
+        background: rgba(10, 30, 45, 0.65);
+        border: 1px solid #28516a;
+        border-radius: 8px;
+      }
+
+      .memory-card-header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+
+      .memory-category {
+        color: #55c9ed;
+        font-size: 12px;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+      }
+
+      .memory-content {
+        color: #d9eaf2;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
+      }
+
+      .memory-actions {
+        display: flex;
+        gap: 8px;
+        margin-top: 14px;
+      }
+
+      .memory-status {
+        color: #75cce9;
+        min-height: 20px;
+        margin: 10px 0;
+      }
+
+      .memory-empty {
+        padding: 25px;
+        text-align: center;
+        color: #8ba9b9;
+        border: 1px dashed #28516a;
+        border-radius: 8px;
+      }
+
+      .memory-heading {
+        margin-bottom: 8px;
+      }
+
+      .memory-subtitle {
+        color: #8ba9b9;
+        font-size: 13px;
+      }
+
+      /* MEMORY APPROVAL CENTER */
+
+      .suggestion-section {
+        margin: 30px 0;
+        padding: 18px;
+        background: rgba(10, 30, 45, 0.65);
+        border: 1px solid #39718a;
+        border-radius: 8px;
+      }
+
+      .suggestion-header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+
+      .suggestion-count {
+        color: #55c9ed;
+        font-size: 12px;
+        letter-spacing: 1px;
+      }
+
+      .suggestion-card {
+        padding: 16px;
+        margin-bottom: 12px;
+        background: rgba(5, 18, 29, 0.8);
+        border: 1px solid #28516a;
+        border-radius: 7px;
+      }
+
+      .suggestion-comparison {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 14px;
+      }
+
+      .suggestion-version {
+        padding: 12px;
+        border-radius: 5px;
+        background: rgba(20, 45, 60, 0.6);
+        min-width: 0;
+      }
+
+      .suggestion-version.old {
+        border-left: 3px solid #b67d56;
+      }
+
+      .suggestion-version.proposed {
+        border-left: 3px solid #55c9ed;
+      }
+
+      .suggestion-version b {
+        display: block;
+        margin-bottom: 8px;
+        font-size: 11px;
+        letter-spacing: 1px;
+        color: #8ba9b9;
+      }
+
+      .suggestion-version p {
+        color: #d9eaf2;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
+        margin: 0;
+      }
+
+      .suggestion-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 14px;
+      }
+
+      .memory-button.approve {
+        border-color: #397e65;
+        background: #173c32;
+      }
+
+      .memory-button.approve:hover {
+        background: #225b47;
+      }
+
+      @media (max-width: 650px) {
+        .suggestion-comparison {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">J</div>
+          <div>
+            <b>J.A.R.V.I.S.</b>
+            <small>PERSONAL AI SYSTEM</small>
+          </div>
+        </div>
+
+        <div class="nav-label">COMMAND</div>
+
+        <button class="nav active" data-panel="CORE">
+          <span>◈</span> Central Core
+        </button>
+
+        <button class="nav" data-panel="MEMORY"><span>▤</span> Memory</button>
+
+        <button class="nav" data-panel="AUTOMATION">
+          <span>⌘</span> Automation <i>PLANNED</i>
+        </button>
+
+        <button class="nav" data-panel="COMPUTER">
+          <span>▣</span> Computer Control <i>PLANNED</i>
+        </button>
+
+        <button class="nav" data-panel="WEB">
+          <span>◎</span> Web Intelligence <i>PLANNED</i>
+        </button>
+
+        <div class="sidebar-bottom">
+          <div class="mini-status">
+            <span class="pulse"></span>
+            <div>
+              <b>LOCAL SERVER</b>
+              <small>127.0.0.1:5000</small>
+            </div>
+          </div>
+          <small class="version">BUILD 02.00 · HUD</small>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+            <div class="eyebrow">STARK-INSPIRED ASSISTANT INTERFACE</div>
+            <h1 id="page-title">Central Command</h1>
+          </div>
+
+          <div class="top-status">
+            <span class="pulse"></span>
+            <span id="connection-label">SYSTEM ONLINE</span>
+            <time id="clock">--:--:--</time>
+          </div>
+        </header>
+
+        <!-- CENTRAL COMMAND DASHBOARD -->
+        <section class="dashboard" id="core-view">
+          <section class="core-panel panel">
+            <div class="panel-heading">
+              <span>01 / CENTRAL CORE</span>
+              <span class="subtle">J.A.R.V.I.S. STATUS</span>
+            </div>
+
+            <div class="core-stage">
+              <div class="orbit orbit-one"></div>
+              <div class="orbit orbit-two"></div>
+              <div class="orbit orbit-three"></div>
+              <div class="core-glow"></div>
+              <div class="core-letter">J</div>
+              <div class="core-caption">
+                <b>J.A.R.V.I.S.</b>
+                <small id="core-state">STANDING BY</small>
+              </div>
+            </div>
+
+            <div class="core-footer">
+              <span><i class="dot cyan"></i> CORE ACTIVE</span>
+              <span><i class="dot green"></i> LOCAL HOST</span>
+              <span><i class="dot amber"></i> VOICE NOT CONNECTED</span>
+            </div>
+          </section>
+
+          <section class="system-panel panel">
+            <div class="panel-heading">
+              <span>02 / SYSTEM MONITOR</span>
+              <span class="subtle">YOUR COMPUTER</span>
+            </div>
+
+            <div class="metric">
+              <div class="metric-top">
+                <span>PROCESSOR</span>
+                <b id="cpu-value">--%</b>
+              </div>
+              <div class="bar"><span id="cpu-bar"></span></div>
+            </div>
+
+            <div class="metric">
+              <div class="metric-top">
+                <span>MEMORY</span>
+                <b id="ram-value">--%</b>
+              </div>
+              <div class="bar"><span id="ram-bar"></span></div>
+              <small id="ram-detail">Waiting for system data</small>
+            </div>
+
+            <div class="metric">
+              <div class="metric-top">
+                <span>DISK USAGE</span>
+                <b id="disk-value">--%</b>
+              </div>
+              <div class="bar"><span id="disk-bar"></span></div>
+            </div>
+
+            <div class="host-info">
+              <span>HOST</span><b id="host-name">Detecting...</b>
+              <span>PLATFORM</span><b id="platform-name">Detecting...</b>
+            </div>
+          </section>
+
+          <section class="chat-panel panel">
+            <div class="panel-heading">
+              <span>03 / COMMUNICATION</span>
+
+              <div class="chat-heading-actions">
+                <span class="subtle" id="ai-state">AI NOT CONFIGURED</span>
+
+                <button
+                  type="button"
+                  id="expand-chat"
+                  class="chat-expand-button"
+                  aria-expanded="false"
+                >
+                  ⛶ Expand
+                </button>
+              </div>
+            </div>
+
+            <div id="conversation" class="conversation" aria-live="polite">
+              <div class="message assistant">
+                <b>J.A.R.V.I.S.</b>
+                <p>
+                  Good day. Local interface is operational. AI connection status
+                  is shown above.
+                </p>
+              </div>
+            </div>
+
+            <form id="chat-form" class="composer">
+              <input
+                id="message"
+                autocomplete="off"
+                placeholder="Enter a command or ask a question..."
+                required
+              />
+              <button type="submit" aria-label="Send message">➤</button>
+            </form>
+
+            <div class="chat-note">
+              TEXT CHANNEL ACTIVE <span>·</span> VOICE MODULE NOT YET INSTALLED
+            </div>
+          </section>
+
+          <section class="activity-panel panel">
+            <div class="panel-heading">
+              <span>04 / ACTIVITY LOG</span>
+              <span class="subtle">RECENT EVENTS</span>
+            </div>
+
+            <div id="activity-list" class="activity-list">
+              <div class="activity-row">
+                <time>--:--:--</time>
+                <b>SYSTEM</b>
+                <span>Waiting for events...</span>
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <!-- MEMORY MANAGEMENT CENTER -->
+        <section class="memory-view panel" id="memory-view">
+          <div class="panel-heading">
+            <span>05 / MEMORY MANAGEMENT CENTER</span>
+            <span class="live-tag">● CONNECTED</span>
+          </div>
+
+          <div class="memory-heading">
+            <h2>Long-Term Memory</h2>
+            <div class="memory-subtitle">
+              Manage information stored in J.A.R.V.I.S.'s local memory database.
+            </div>
+          </div>
+
+          <div class="memory-toolbar">
+            <div>
+              <b id="memory-count">0 MEMORIES</b>
+            </div>
+
+            <select id="memory-filter" aria-label="Filter memories">
+              <option value="">All categories</option>
+              <option value="preference">Preferences</option>
+              <option value="project">Projects</option>
+              <option value="decision">Decisions</option>
+              <option value="learning">Learning</option>
+              <option value="test">Test</option>
+            </select>
+
+            <button class="memory-button" id="refresh-memories">
+              ↻ Refresh
+            </button>
+          </div>
+
+          <h3>Add New Memory</h3>
+
+          <form class="memory-form" id="memory-form">
+            <select id="new-memory-category" required>
+              <option value="preference">Preference</option>
+              <option value="project">Project</option>
+              <option value="decision">Decision</option>
+              <option value="learning">Learning</option>
+            </select>
+
+            <textarea
+              id="new-memory-content"
+              maxlength="500"
+              placeholder="What should J.A.R.V.I.S. remember?"
+              required
+            ></textarea>
+
+            <button type="submit" class="memory-button">+ Save Memory</button>
+          </form>
+
+          <div class="memory-status" id="memory-status" role="status"></div>
+
+          <!-- MEMORY APPROVAL CENTER -->
+          <section class="suggestion-section">
+            <div class="suggestion-header">
+              <div>
+                <h3>Memory Update Proposals</h3>
+                <div class="memory-subtitle">
+                  Review proposed changes before they become permanent.
+                </div>
+              </div>
+
+              <span class="suggestion-count" id="suggestion-count">
+                0 PENDING
+              </span>
+            </div>
+
+            <div id="suggestion-list" class="memory-list">
+              <div class="memory-empty">Loading proposals...</div>
+            </div>
+          </section>
+
+          <h3>Stored Memories</h3>
+
+          <div class="memory-list" id="memory-list">
+            <div class="memory-empty">Loading memories...</div>
+          </div>
+        </section>
+
+        <footer>
+          <span>J.A.R.V.I.S. V2.0 HUD</span>
+          <span>LOCAL-FIRST DEVELOPMENT BUILD</span>
+          <span>ALL SYSTEM READINGS FROM YOUR PC</span>
+        </footer>
+      </main>
+    </div>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+
+      /* CLOCK */
+      function tick() {
+        $("clock").textContent = new Date().toLocaleTimeString();
+      }
+      tick();
+      setInterval(tick, 1000);
+
+      /* CHAT */
+      function addMessage(role, text) {
+        const box = document.createElement("div");
+        box.className = "message " + role;
+
+        const label = document.createElement("b");
+        label.textContent = role === "user" ? "YOU" : "J.A.R.V.I.S.";
+
+        const p = document.createElement("p");
+        p.textContent = text;
+
+        box.append(label, p);
+        $("conversation").appendChild(box);
+        $("conversation").scrollTop = $("conversation").scrollHeight;
+      }
+
+      /* CHAT EXPANSION */
+
+      const expandChatButton = $("expand-chat");
+
+      function toggleChatExpansion() {
+        const expanded = document.body.classList.toggle("chat-expanded");
+
+        expandChatButton.textContent = expanded ? "✕ Minimize" : "⛶ Expand";
+
+        expandChatButton.setAttribute("aria-expanded", expanded);
+      }
+
+      expandChatButton.addEventListener("click", toggleChatExpansion);
+
+      document.addEventListener("keydown", (event) => {
+        if (
+          event.key === "Escape" &&
+          document.body.classList.contains("chat-expanded")
+        ) {
+          toggleChatExpansion();
+        }
+      });
+
+      /* SYSTEM MONITOR */
+      function setMetric(id, value) {
+        $(id + "-value").textContent = Math.round(value) + "%";
+        $(id + "-bar").style.width = Math.max(0, Math.min(100, value)) + "%";
+      }
+
+      function renderActivity(items) {
+        const list = $("activity-list");
+        list.replaceChildren();
+
+        if (!items || !items.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "No recent events.";
+          list.append(empty);
+          return;
+        }
+
+        items.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "activity-row";
+
+          [item.time, item.category, item.message].forEach((value, index) => {
+            const el = document.createElement(
+              index === 1 ? "b" : index === 0 ? "time" : "span",
+            );
+            el.textContent = value;
+            row.append(el);
+          });
+
+          list.append(row);
+        });
+      }
+
+      async function refreshStatus() {
+        try {
+          const r = await fetch("/api/status");
+          const d = await r.json();
+
+          if (!r.ok) throw new Error("Status request failed");
+
+          setMetric("cpu", d.system.cpu_percent);
+          setMetric("ram", d.system.ram_percent);
+          setMetric("disk", d.system.disk_percent);
+
+          $("ram-detail").textContent =
+            d.system.ram_used_gb +
+            " GB used / " +
+            d.system.ram_total_gb +
+            " GB";
+
+          $("host-name").textContent = d.system.computer;
+          $("platform-name").textContent = d.system.platform;
+
+          $("ai-state").textContent = d.ai_configured
+            ? "AI CONNECTION READY"
+            : "AI NOT CONFIGURED";
+
+          $("connection-label").textContent = "SYSTEM ONLINE";
+          renderActivity(d.activity);
+        } catch (e) {
+          $("connection-label").textContent = "SERVER CONNECTION LOST";
+        }
+      }
+
+      /* CHAT REQUEST */
+      $("chat-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        const sendButton = $("chat-form").querySelector("button");
+        const messageInput = $("message");
+
+        if (sendButton.disabled) return;
+
+        const message = messageInput.value.trim();
+        if (!message) return;
+
+        // LOCK THE COMPOSER
+        sendButton.disabled = true;
+        messageInput.disabled = true;
+        messageInput.placeholder = "J.A.R.V.I.S. is processing...";
+
+        addMessage("user", message);
+        messageInput.value = "";
+
+        const coreStage = document.querySelector(".core-stage");
+        const chatPanel = document.querySelector(".chat-panel");
+
+        // ACTIVATE THINKING STATE
+        coreStage.classList.remove("error");
+        coreStage.classList.add("thinking");
+        chatPanel.classList.add("processing");
+
+        $("core-state").textContent = "THINKING";
+
+        // CREATE TYPING INDICATOR
+        const typingIndicator = document.createElement("div");
+        typingIndicator.className = "message assistant typing-indicator";
+
+        const typingLabel = document.createElement("b");
+        typingLabel.textContent = "J.A.R.V.I.S.";
+
+        const dots = document.createElement("div");
+        dots.className = "typing-dots";
+
+        for (let i = 0; i < 3; i++) {
+          const dot = document.createElement("span");
+          dots.appendChild(dot);
+        }
+
+        typingIndicator.append(typingLabel, dots);
+        $("conversation").appendChild(typingIndicator);
+        $("conversation").scrollTop = $("conversation").scrollHeight;
+
+        let requestFailed = false;
+
+        try {
+          const r = await fetch("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message }),
+          });
+
+          if (!r.ok) {
+            throw new Error("Chat request failed.");
+          }
+
+          const d = await r.json();
+
+          addMessage(
+            "assistant",
+            d.reply || d.error || "No response received.",
+          );
+
+          if (d.activity) renderActivity(d.activity);
+
+          if (
+            d.memory_update_suggestions &&
+            d.memory_update_suggestions.length > 0
+          ) {
+            addMessage(
+              "assistant",
+              "I have identified a possible memory update. You can review it in Memory Management.",
+            );
+          }
+        } catch (e) {
+          requestFailed = true;
+
+          coreStage.classList.remove("thinking");
+          coreStage.classList.add("error");
+          $("core-state").textContent = "CONNECTION ERROR";
+
+          addMessage(
+            "assistant",
+            "I couldn't reach the local application server.",
+          );
+        } finally {
+          // REMOVE TYPING INDICATOR
+          typingIndicator.remove();
+
+          if (requestFailed) {
+            await new Promise((resolve) => setTimeout(resolve, 1800));
+            coreStage.classList.remove("error");
+          }
+
+          // RETURN TO STANDBY
+          coreStage.classList.remove("thinking");
+          chatPanel.classList.remove("processing");
+
+          $("core-state").textContent = "STANDING BY";
+
+          refreshStatus();
+        }
+        sendButton.disabled = false;
+        messageInput.disabled = false;
+        messageInput.placeholder = "Enter a command or ask a question...";
+        messageInput.focus();
+      });
+
+      /* DEPARTMENT NAVIGATION */
+      function showPanel(panel) {
+        document.querySelectorAll(".nav").forEach((button) => {
+          button.classList.toggle("active", button.dataset.panel === panel);
+        });
+
+        if (panel === "CORE") {
+          $("core-view").style.display = "";
+          $("memory-view").style.display = "none";
+          $("page-title").textContent = "Central Command";
+          return;
+        }
+
+        if (panel === "MEMORY") {
+          $("core-view").style.display = "none";
+          $("memory-view").style.display = "block";
+          $("page-title").textContent = "Memory Management";
+
+          loadMemories();
+          loadSuggestions();
+
+          return;
+        }
+
+        addMessage(
+          "assistant",
+          panel +
+            " is planned for a future development phase. It is not connected yet.",
+        );
+
+        showPanel("CORE");
+      }
+
+      document.querySelectorAll(".nav").forEach((button) => {
+        button.addEventListener("click", () => {
+          showPanel(button.dataset.panel);
+        });
+      });
+
+      /* MEMORY MANAGEMENT */
+      let currentMemories = [];
+
+      /* MEMORY APPROVAL CENTER */
+
+      async function loadSuggestions() {
+        const list = $("suggestion-list");
+
+        try {
+          const response = await fetch("/api/memory-suggestions");
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.error || "Could not load proposals.");
+          }
+
+          renderSuggestions(data.suggestions || []);
+        } catch (error) {
+          list.replaceChildren();
+
+          const empty = document.createElement("div");
+          empty.className = "memory-empty";
+          empty.textContent = error.message;
+
+          list.append(empty);
+        }
+      }
+
+      function renderSuggestions(suggestions) {
+        const list = $("suggestion-list");
+
+        list.replaceChildren();
+
+        $("suggestion-count").textContent = suggestions.length + " PENDING";
+
+        if (!suggestions.length) {
+          const empty = document.createElement("div");
+          empty.className = "memory-empty";
+          empty.textContent = "No pending memory updates.";
+          list.append(empty);
+          return;
+        }
+
+        suggestions.forEach((suggestion) => {
+          const card = document.createElement("div");
+          card.className = "suggestion-card";
+
+          const heading = document.createElement("div");
+          heading.className = "memory-card-header";
+
+          const category = document.createElement("span");
+          category.className = "memory-category";
+          category.textContent = suggestion.category;
+
+          const id = document.createElement("span");
+          id.className = "memory-subtitle";
+          id.textContent = "PROPOSAL #" + suggestion.id;
+
+          heading.append(category, id);
+
+          const comparison = document.createElement("div");
+          comparison.className = "suggestion-comparison";
+
+          function createVersion(label, content, type) {
+            const version = document.createElement("div");
+            version.className = "suggestion-version " + type;
+
+            const title = document.createElement("b");
+            title.textContent = label;
+
+            const paragraph = document.createElement("p");
+            paragraph.textContent = content;
+
+            version.append(title, paragraph);
+
+            return version;
+          }
+
+          comparison.append(
+            createVersion("CURRENT MEMORY", suggestion.existing_content, "old"),
+            createVersion(
+              "PROPOSED UPDATE",
+              suggestion.proposed_content,
+              "proposed",
+            ),
+          );
+
+          const actions = document.createElement("div");
+          actions.className = "suggestion-actions";
+
+          const approveButton = document.createElement("button");
+          approveButton.className = "memory-button approve";
+          approveButton.textContent = "✓ Approve";
+
+          approveButton.addEventListener("click", () => {
+            resolveSuggestion(suggestion.id, true);
+          });
+
+          const rejectButton = document.createElement("button");
+          rejectButton.className = "memory-button danger";
+          rejectButton.textContent = "✕ Reject";
+
+          rejectButton.addEventListener("click", () => {
+            resolveSuggestion(suggestion.id, false);
+          });
+
+          actions.append(approveButton, rejectButton);
+
+          card.append(heading, comparison, actions);
+          list.append(card);
+        });
+      }
+
+      async function resolveSuggestion(id, approve) {
+        const action = approve ? "approve" : "reject";
+
+        if (
+          !confirm(
+            "Are you sure you want to " +
+              action +
+              " memory proposal #" +
+              id +
+              "?",
+          )
+        ) {
+          return;
+        }
+
+        try {
+          const response = await fetch(
+            "/api/memory-suggestions/" + id + "/" + action,
+            {
+              method: "POST",
+            },
+          );
+
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.error || "Could not process proposal.");
+          }
+
+          setMemoryStatus(data.message);
+
+          await loadSuggestions();
+
+          if (approve) {
+            await loadMemories();
+          }
+
+          refreshStatus();
+        } catch (error) {
+          setMemoryStatus(error.message);
+        }
+      }
+
+      function setMemoryStatus(message) {
+        $("memory-status").textContent = message;
+      }
+
+      async function loadMemories() {
+        const category = $("memory-filter").value;
+        const params = new URLSearchParams();
+
+        if (category) params.set("category", category);
+
+        $("memory-list").innerHTML =
+          '<div class="memory-empty">Loading memories...</div>';
+
+        try {
+          const response = await fetch("/api/memories?" + params.toString());
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.error || "Could not load memories.");
+          }
+
+          currentMemories = data.memories || [];
+          renderMemories(currentMemories);
+        } catch (error) {
+          $("memory-list").innerHTML =
+            '<div class="memory-empty">Could not connect to the memory database.</div>';
+
+          setMemoryStatus(error.message);
+        }
+      }
+
+      function renderMemories(memories) {
+        const list = $("memory-list");
+        list.replaceChildren();
+
+        $("memory-count").textContent =
+          memories.length + (memories.length === 1 ? " MEMORY" : " MEMORIES");
+
+        if (!memories.length) {
+          const empty = document.createElement("div");
+          empty.className = "memory-empty";
+          empty.textContent = "No memories found in this category.";
+          list.append(empty);
+          return;
+        }
+
+        memories.forEach((memory) => {
+          const card = document.createElement("div");
+          card.className = "memory-card";
+
+          const header = document.createElement("div");
+          header.className = "memory-card-header";
+
+          const category = document.createElement("span");
+          category.className = "memory-category";
+          category.textContent = memory.category;
+
+          const id = document.createElement("span");
+          id.className = "memory-subtitle";
+          id.textContent = "MEMORY #" + memory.id;
+
+          header.append(category, id);
+
+          const content = document.createElement("div");
+          content.className = "memory-content";
+          content.textContent = memory.content;
+
+          const actions = document.createElement("div");
+          actions.className = "memory-actions";
+
+          const editButton = document.createElement("button");
+          editButton.className = "memory-button";
+          editButton.textContent = "Edit";
+          editButton.addEventListener("click", () => editMemory(memory));
+
+          const deleteButton = document.createElement("button");
+          deleteButton.className = "memory-button danger";
+          deleteButton.textContent = "Delete";
+          deleteButton.addEventListener("click", () => deleteMemory(memory));
+
+          actions.append(editButton, deleteButton);
+          card.append(header, content, actions);
+          list.append(card);
+        });
+      }
+
+      /* ADD MEMORY */
+      $("memory-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        const category = $("new-memory-category").value;
+        const content = $("new-memory-content").value.trim();
+
+        if (!content) return;
+
+        try {
+          const response = await fetch("/api/memories", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ category, content }),
+          });
+
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.error || "Could not save memory.");
+          }
+
+          $("new-memory-content").value = "";
+          setMemoryStatus("Memory saved successfully.");
+
+          await loadMemories();
+        } catch (error) {
+          setMemoryStatus(error.message);
+        }
+      });
+
+      /* EDIT MEMORY */
+      async function editMemory(memory) {
+        const updatedContent = prompt(
+          "Edit memory #" + memory.id,
+          memory.content,
+        );
+
+        if (updatedContent === null) return;
+
+        const content = updatedContent.trim();
+
+        if (!content) {
+          setMemoryStatus("Memory cannot be empty.");
+          return;
+        }
+
+        try {
+          const response = await fetch("/api/memories/" + memory.id, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ content }),
+          });
+
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.error || "Could not update memory.");
+          }
+
+          setMemoryStatus("Memory updated successfully.");
+          await loadMemories();
+        } catch (error) {
+          setMemoryStatus(error.message);
+        }
+      }
+
+      /* DELETE MEMORY */
+      async function deleteMemory(memory) {
+        const confirmed = confirm(
+          "Are you sure you want to delete memory #" + memory.id + "?",
+        );
+
+        if (!confirmed) return;
+
+        try {
+          const response = await fetch("/api/memories/" + memory.id, {
+            method: "DELETE",
+          });
+
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.error || "Could not delete memory.");
+          }
+
+          setMemoryStatus("Memory deleted successfully.");
+          await loadMemories();
+        } catch (error) {
+          setMemoryStatus(error.message);
+        }
+      }
+
+      /* MEMORY FILTER AND REFRESH */
+      $("memory-filter").addEventListener("change", loadMemories);
+      $("refresh-memories").addEventListener("click", loadMemories);
+
+      /* INITIALIZE */
+      refreshStatus();
+
+      setInterval(() => {
+        if (!document.hidden) {
+          refreshStatus();
+        }
+      }, 5000);
+    </script>
+  </body>
+</html>
