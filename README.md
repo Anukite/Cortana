@@ -52,8 +52,10 @@ available to you, replace it with one listed in Google AI Studio.
 - **Files:** the assistant can list, read and search files in ONE folder
   (`Documents\Cortana` by default; the path is printed at startup and shown on
   the Actions page): text files, **PDFs** (with page numbers) and **Word
-  `.docx`** files. Long files are read in parts. Scanned PDFs (pictures of
-  pages), password-protected files and the old `.doc` format can't be read.
+  `.docx`** files. Long files are read in parts. **Images** (`.png`, `.jpg`,
+  `.webp`, `.heic`, up to 7 MB) and **scanned PDFs** (up to 20 pages) are sent
+  to Gemini to look at, so it can read text in photos, screenshots and scans.
+  Password-protected files and the old `.doc` format can't be read.
   It can create or change `.md`, `.txt`, `.csv` and `.json` notes there, with
   your approval. It can't delete anything, can't write scripts, and can't
   reach anything outside that folder.

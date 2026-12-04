@@ -246,3 +246,24 @@ class ToolRegistry:
             }
             for tool in self._tools.values()
         ]
+
+
+# -------------------------
+# ATTACHMENTS
+# -------------------------
+
+# A tool result may carry files for the model to look at (an image, a
+# scanned PDF) under this key: a list of {"mime_type": ..., "data": bytes}.
+# They are sent to the model with the result, never stored in the
+# action log, and never shown to the browser.
+ATTACHMENTS = "_attachments"
+
+
+def split_attachments(result):
+    """(result without attachments, list of attachments)."""
+
+    if isinstance(result, dict) and ATTACHMENTS in result:
+        clean = {key: value for key, value in result.items() if key != ATTACHMENTS}
+        return clean, list(result[ATTACHMENTS] or [])
+
+    return result, []

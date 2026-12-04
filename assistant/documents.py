@@ -24,6 +24,47 @@ from assistant.toolkit import ToolInputError
 
 DOCUMENT_EXTENSIONS = {".pdf", ".docx"}
 
+# Images the model can look at, with the bytes each format starts with
+# (a file must really be that kind of image, whatever its name says).
+IMAGE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+}
+IMAGE_EXTENSIONS = set(IMAGE_TYPES)
+
+PNG_SIGNATURE = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+JPEG_SIGNATURE = bytes([0xFF, 0xD8, 0xFF])
+
+
+class NoTextLayer(ToolInputError):
+    """A PDF with pages but no text in them (a scan): it can be looked at instead."""
+
+    def __init__(self, message, pages):
+        super().__init__(message)
+        self.pages = pages
+
+
+def image_matches(suffix, data):
+    """True if the file's first bytes fit its image type."""
+
+    kind = IMAGE_TYPES.get(suffix)
+
+    if kind == "image/png":
+        return data[:8] == PNG_SIGNATURE
+    if kind == "image/jpeg":
+        return data[:3] == JPEG_SIGNATURE
+    if kind == "image/webp":
+        return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    if kind in ("image/heic", "image/heif"):
+        return data[4:8] == b"ftyp"
+
+    return False
+
+
 MAX_DOCUMENT_BYTES = 25_000_000     # the file on disk
 MAX_PDF_PAGES = 500
 MAX_DOCX_XML_BYTES = 30_000_000     # unzipped document.xml
@@ -80,6 +121,9 @@ def extract_text(file):
 
     _cache.move_to_end(key)
     result = _cache[key]
+
+    if isinstance(result, NoTextLayer):
+        raise NoTextLayer(str(result), result.pages)
 
     if isinstance(result, ToolInputError):
         raise ToolInputError(str(result))
@@ -140,9 +184,10 @@ def _pdf_text(file):
     text = "\n\n".join(chunks)
 
     if not re.sub(r"--- Page \d+ ---|\s", "", text):
-        raise ToolInputError(
+        raise NoTextLayer(
             f"'{file.name}' has no text to read. It's probably a scanned "
-            f"document (pictures of pages), which needs OCR."
+            f"document (pictures of pages).",
+            page_count
         )
 
     return {"text": text, "pages": page_count}

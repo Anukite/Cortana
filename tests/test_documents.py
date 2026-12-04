@@ -19,55 +19,7 @@ docs = root / "docs"
 docs.mkdir(parents=True, exist_ok=True)
 
 
-# ---------- building test files ----------
-
-def make_pdf(pages):
-    """A real PDF with one line of text per page (None = a page with no text)."""
-
-    objects = ["<< /Type /Catalog /Pages 2 0 R >>", None,
-               "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
-    kids = []
-
-    for text in pages:
-        stream = (f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET" if text else "").encode("latin-1")
-        objects.append(f"<< /Length {len(stream)} >>\nstream\n{stream.decode('latin-1')}\nendstream")
-        content_id = len(objects)
-        objects.append(
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
-        )
-        kids.append(f"{len(objects)} 0 R")
-
-    objects[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>"
-
-    out = io.BytesIO()
-    out.write(b"%PDF-1.4\n")
-    offsets = []
-    for number, body in enumerate(objects, start=1):
-        offsets.append(out.tell())
-        out.write(f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1"))
-    xref = out.tell()
-    out.write(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
-    for offset in offsets:
-        out.write(f"{offset:010d} 00000 n \n".encode())
-    out.write(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
-    return out.getvalue()
-
-
-W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
-
-
-def make_docx(body_xml, prefix=""):
-    xml = f'{prefix}<w:document {W}><w:body>{body_xml}</w:body></w:document>'
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("[Content_Types].xml", "<Types/>")
-        archive.writestr("word/document.xml", xml)
-    return out.getvalue()
-
-
-def para(text):
-    return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+from builders import make_docx, make_pdf, para  # noqa: E402
 
 
 (docs / "report.pdf").write_bytes(make_pdf([
@@ -125,8 +77,11 @@ letter = files.read_file("docs/letter.docx")["content"]
 check("Word paragraphs are read", "Dear Chief," in letter and "Spartan training ground" in letter)
 check("Word tabs and table rows are kept", "Item\tPrice" in letter and "Coffee | 4 EUR" in letter)
 
-check("scanned PDF: says there's no text (no guessing)",
-      refused(files.read_file, "docs/scan.pdf", contains="scanned"))
+scan = files.read_file("docs/scan.pdf")
+check("scanned PDF: attached for the model to look at, not guessed",
+      scan["type"] == "scanned_pdf" and scan["pages"] == 2
+      and scan["_attachments"][0]["mime_type"] == "application/pdf"
+      and scan["_attachments"][0]["data"] == (docs / "scan.pdf").read_bytes())
 check("password-protected PDF refused",
       refused(files.read_file, "docs/locked.pdf", contains="password"))
 check("old .doc format refused with a clear message",
@@ -200,7 +155,9 @@ result, action = core.run_tool_call("read_file", {"path": "long.txt", "start": -
 check("negative start refused by validation", action["status"] == "invalid")
 
 result, action = core.run_tool_call("read_file", {"path": "docs/scan.pdf"})
-check("scanned PDF error reaches the model", action["status"] == "failed" and "scanned" in result["error"])
+check("scanned PDF read through the tool, file kept out of the action log",
+      action["status"] == "completed" and "_attachments" in result
+      and "_attachments" not in action["result"] and action["result"]["type"] == "scanned_pdf")
 
 result, action = core.run_tool_call("write_file", {"path": "docs/new.pdf", "content": "x"})
 check("PDFs still can't be written", action["status"] == "invalid")

@@ -217,7 +217,8 @@ def register_file_tools(registry, core):
             ".json, code, ...), PDFs and Word documents (.docx). PDF text "
             "has a '--- Page N ---' line before each page. Returns up to "
             "20,000 characters; for longer files the result gives "
-            "next_start to read the next part."
+            "next_start to read the next part. Images (.png, .jpg, .webp, "
+            ".heic) and scanned PDFs are attached for you to look at."
         ),
         function=area.read_file,
         risk="read",
