@@ -25,7 +25,7 @@ from assistant import memory as memory_module
 # card from hours ago no longer matches what the user was talking about.
 APPROVAL_WINDOW = timedelta(minutes=15)
 
-MAX_STORED_RESULT_CHARS = 4000
+MAX_STORED_RESULT_CHARS = 10000
 
 
 def _now():

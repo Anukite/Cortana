@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 from assistant.monitor import get_system_stats
 from assistant.toolkit import Param, Tool, ToolInputError
+from assistant.web_search import make_web_search
 
 
 # -------------------------
@@ -122,6 +123,29 @@ def register_builtin_tools(registry, core):
             )
         },
         summarize=lambda args: f"Search memories for \"{args['query']}\""
+    ))
+
+    registry.register(Tool(
+        name="web_search",
+        description=(
+            "Search the web with Google for current or factual information: "
+            "news, recent events, prices, release dates, documentation, "
+            "facts you are unsure about, or anything after your training "
+            "data. Returns a summary answer and source links."
+        ),
+        function=make_web_search(core),
+        risk="read",
+        params={
+            "query": Param(
+                "string",
+                (
+                    "A specific search query, e.g. 'latest Python release "
+                    "version'. Never include the user's personal details."
+                ),
+                max_length=300
+            )
+        },
+        summarize=lambda args: f"Search the web for \"{args['query']}\""
     ))
 
     registry.register(Tool(

@@ -301,6 +301,42 @@
         cursor: default;
       }
 
+      /* WEB SOURCES UNDER A REPLY */
+
+      .message-sources {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(85, 201, 237, 0.18);
+      }
+
+      .message-sources span {
+        color: #8ba9b9;
+        font-size: 10px;
+        letter-spacing: 1px;
+        margin-right: 2px;
+      }
+
+      .message-sources a {
+        padding: 2px 8px;
+        border: 1px solid #28516a;
+        border-radius: 10px;
+        color: #75cce9;
+        font-size: 12px;
+        text-decoration: none;
+        max-width: 220px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .message-sources a:hover {
+        background: #12364a;
+      }
+
       /* ACTION LOG */
 
       .action-log {
@@ -744,6 +780,54 @@
         box.append(label, p);
         $("conversation").appendChild(box);
         $("conversation").scrollTop = $("conversation").scrollHeight;
+
+        return box;
+      }
+
+      /* WEB SOURCES
+         Links come from Google Search via the server. Only http(s)
+         links are shown, and they open in a new tab. */
+      function addSources(messageBox, actions) {
+        const seen = new Set();
+        const sources = [];
+
+        (actions || [])
+          .filter((a) => a.tool === "web_search" && a.status === "completed")
+          .forEach((a) => {
+            ((a.result && a.result.sources) || []).forEach((source) => {
+              if (seen.has(source.url)) return;
+              seen.add(source.url);
+              sources.push(source);
+            });
+          });
+
+        if (!messageBox || !sources.length) return;
+
+        const box = document.createElement("div");
+        box.className = "message-sources";
+
+        const heading = document.createElement("span");
+        heading.textContent = "SOURCES";
+        box.append(heading);
+
+        sources.forEach((source) => {
+          let url;
+          try {
+            url = new URL(source.url);
+          } catch (e) {
+            return;
+          }
+          if (url.protocol !== "https:" && url.protocol !== "http:") return;
+
+          const link = document.createElement("a");
+          link.href = url.href;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = source.title || url.hostname;
+          box.append(link);
+        });
+
+        messageBox.append(box);
       }
 
       /* CHAT EXPANSION */
@@ -898,10 +982,12 @@
 
           const d = await r.json();
 
-          addMessage(
+          const replyBox = addMessage(
             "assistant",
             d.reply || d.error || "No response received.",
           );
+
+          addSources(replyBox, d.actions);
 
           if (d.activity) renderActivity(d.activity);
 

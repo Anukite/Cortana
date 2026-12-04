@@ -28,6 +28,11 @@ approval center, and a few read-only tools. AI replies require a Gemini API key.
 | `GEMINI_API_KEY`        | yes      | Your Gemini API key                                           |
 | `GEMINI_MODEL`          | yes      | Model ID used for chat and memory extraction                  |
 | `GEMINI_FALLBACK_MODEL` | no       | Model tried when the primary one is overloaded or unavailable |
+| `TAVILY_API_KEY`        | no       | Web search via Tavily (free plan at tavily.com)               |
+
+Web search uses Tavily when `TAVILY_API_KEY` is set. Without it, it falls
+back to Gemini's Google Search, which needs Google Search quota on your
+Gemini plan (free keys often have none).
 
 The model IDs must be ones enabled for your API key. If a model is not
 available to you, replace it with one listed in Google AI Studio.
@@ -35,8 +40,13 @@ available to you, replace it with one listed in Google AI Studio.
 ## Features
 
 - **Chat** with the last 12 messages as context.
-- **Tools (read-only):** system stats, current time, memory search. The model
-  can only call tools in the registry in `assistant/core.py`.
+- **Tools:** system stats, current time, memory search, web search (with
+  source links under replies) and opening web pages. The model can only call
+  tools registered in `assistant/builtin_tools.py`.
+- **Approvals:** read-only tools run immediately. Tools that change or send
+  something (risk level `write` or `external`) show an approval card in chat
+  and on the **Actions** page, and run only after you approve. Requests expire
+  after 15 minutes. Every tool call is logged.
 - **Long-term memory:** after each reply, facts you state are extracted in the
   background (categories: preference, project, decision, learning). Sensitive
   content (passwords, keys, emails, long numbers) is filtered out.
@@ -48,13 +58,17 @@ available to you, replace it with one listed in Google AI Studio.
 - Keep `.env` private. Never share your API key or commit `.env` to source control.
 - The server binds to 127.0.0.1, so it is only available on this computer by default.
 - This app does not control your mouse, keyboard, files, email, or other apps.
-- New tools will be added individually, with explicit permissions and
-  confirmation for consequential actions.
+- Requests that change anything must come from the app's own page (a custom
+  header and Host check block other websites from sending them).
 
 ## Current structure
 
 - `app.py` — local web server, chat, status and memory endpoints
-- `assistant/core.py` — Gemini coordination, tool calling, memory extraction
+- `assistant/core.py` — Gemini coordination, chat loop, memory extraction
+- `assistant/toolkit.py` — tool registry: schemas, validation, risk levels
+- `assistant/builtin_tools.py` — the tools J.A.R.V.I.S. can use (add new ones here)
+- `assistant/web_search.py` — web search via Tavily or Gemini Google Search
+- `assistant/actions.py` — action log and approval queue
 - `assistant/memory.py` — SQLite conversation history, memories, suggestions
 - `assistant/monitor.py` — CPU/RAM/disk stats
 - `assistant/activity.py` — in-memory activity log shown in the HUD
