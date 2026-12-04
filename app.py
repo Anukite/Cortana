@@ -1,5 +1,7 @@
 
-from flask import Flask, render_template, request, jsonify
+import json
+
+from flask import Flask, Response, render_template, request, jsonify
 
 from assistant.core import AssistantCore, ASSISTANT_NAME
 from assistant.monitor import get_system_stats
@@ -84,11 +86,33 @@ def status():
 # CHAT
 # -------------------------
 
+def log_turn(message, result):
+    """Add one chat turn to the activity log; returns the recent entries."""
+
+    activity.add("USER", message[:120])
+
+    for action in result.get("actions", []):
+        activity.add(
+            "TOOL",
+            f"#{action['id']} {action['summary'][:90]} · "
+            f"{action['status'].upper()}"
+        )
+
+    activity.add(ASSISTANT_NAME.upper(), "Response generated")
+
+    return activity.recent(8)
+
+
+def read_message():
+    data = request.get_json(silent=True) or {}
+    return (data.get("message") or "").strip()
+
+
 @app.post("/api/chat")
 def chat():
+    """The whole reply in one response (kept for scripts and tests)."""
 
-    data = request.get_json(silent=True) or {}
-    message = (data.get("message") or "").strip()
+    message = read_message()
 
     if not message:
         return jsonify({"error": "Please enter a message."}), 400
@@ -96,19 +120,7 @@ def chat():
     try:
 
         result = core.respond(message)
-
-        activity.add("USER", message[:120])
-
-        for action in result.get("actions", []):
-            activity.add(
-                "TOOL",
-                f"#{action['id']} {action['summary'][:90]} · "
-                f"{action['status'].upper()}"
-            )
-
-        activity.add(ASSISTANT_NAME.upper(), "Response generated")
-
-        result["activity"] = activity.recent(8)
+        result["activity"] = log_turn(message, result)
 
         return jsonify(result)
 
@@ -121,6 +133,51 @@ def chat():
         return jsonify({
             "error": "The AI request failed. Check the terminal and API configuration."
         }), 500
+
+
+@app.post("/api/chat/stream")
+def chat_stream():
+    """
+    The reply as it is written: one JSON event per line (NDJSON).
+    See AssistantCore.respond_stream for the event types. The last
+    event is always {"type": "done", ...}.
+    """
+
+    message = read_message()
+
+    if not message:
+        return jsonify({"error": "Please enter a message."}), 400
+
+    def events():
+
+        try:
+            for event in core.respond_stream(message):
+
+                if event["type"] == "done":
+                    event["activity"] = log_turn(message, event)
+
+                yield json.dumps(event, ensure_ascii=False, default=str) + "\n"
+
+        except Exception:
+            app.logger.exception(f"{ASSISTANT_NAME} stream failed")
+            activity.add("ERROR", "Chat request failed; see terminal")
+            yield json.dumps({
+                "type": "done",
+                "reply": "The AI request failed. Check the terminal and API configuration.",
+                "is_status": True,
+                "actions": [],
+                "activity": activity.recent(8)
+            }) + "\n"
+
+    return Response(
+        events(),
+        mimetype="application/x-ndjson",
+        headers={
+            # Send each line right away instead of buffering the reply.
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no"
+        }
+    )
 
 
 # -------------------------

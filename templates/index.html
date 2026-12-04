@@ -988,29 +988,109 @@
           dots.appendChild(dot);
         }
 
-        typingIndicator.append(typingLabel, dots);
+        // What the assistant is doing right now ("Searching the web for ...").
+        const statusLine = document.createElement("small");
+        statusLine.className = "typing-status";
+
+        typingIndicator.append(typingLabel, dots, statusLine);
         $("conversation").appendChild(typingIndicator);
         $("conversation").scrollTop = $("conversation").scrollHeight;
 
         let requestFailed = false;
 
+        // The reply bubble, created when the first words arrive.
+        let replyBox = null;
+        let replyText = "";
+
+        function scrollToEnd() {
+          $("conversation").scrollTop = $("conversation").scrollHeight;
+        }
+
+        function showStatus(text) {
+          statusLine.textContent = text;
+          $("core-state").textContent = "WORKING";
+          coreStage.classList.remove("speaking");
+          coreStage.classList.add("thinking");
+          // After a tool call the indicator goes below the text so far.
+          $("conversation").appendChild(typingIndicator);
+          scrollToEnd();
+        }
+
+        function showText(text) {
+          typingIndicator.remove();
+          statusLine.textContent = "";
+
+          if (!replyBox) {
+            replyBox = addMessage("assistant", "");
+          } else if (replyBox !== $("conversation").lastElementChild) {
+            $("conversation").appendChild(replyBox);
+          }
+
+          replyText += text;
+          replyBox.querySelector("p").textContent = replyText;
+
+          coreStage.classList.remove("thinking");
+          coreStage.classList.add("speaking");
+          $("core-state").textContent = "SPEAKING";
+          scrollToEnd();
+        }
+
         try {
-          const r = await fetch("/api/chat", {
+          const r = await fetch("/api/chat/stream", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ message }),
           });
 
-          if (!r.ok) {
+          if (!r.ok || !r.body) {
             throw new Error("Chat request failed.");
           }
 
-          const d = await r.json();
+          // The server sends one JSON event per line.
+          const reader = r.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let d = null;
 
-          const replyBox = addMessage(
-            "assistant",
-            d.reply || d.error || "No response received.",
-          );
+          const handleLine = (line) => {
+            if (!line.trim()) return;
+            const event = JSON.parse(line);
+
+            if (event.type === "text") showText(event.text || "");
+            else if (event.type === "status") showStatus(event.text || "");
+            else if (event.type === "done") d = event;
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop();
+            lines.forEach(handleLine);
+          }
+
+          buffer += decoder.decode();
+          handleLine(buffer);
+
+          if (!d) {
+            throw new Error("The reply stream ended early.");
+          }
+
+          typingIndicator.remove();
+
+          if (!replyBox) {
+            replyBox = addMessage(
+              "assistant",
+              d.reply || "No response received.",
+            );
+          } else if (d.is_status) {
+            // Something went wrong after part of the reply was shown.
+            addMessage("assistant", d.reply);
+          } else if (d.reply) {
+            replyBox.querySelector("p").textContent = d.reply;
+          }
 
           addSources(replyBox, d.actions);
 
@@ -1038,7 +1118,7 @@
         } catch (e) {
           requestFailed = true;
 
-          coreStage.classList.remove("thinking");
+          coreStage.classList.remove("thinking", "speaking");
           coreStage.classList.add("error");
           $("core-state").textContent = "CONNECTION ERROR";
 
@@ -1056,7 +1136,7 @@
           }
 
           // RETURN TO STANDBY
-          coreStage.classList.remove("thinking");
+          coreStage.classList.remove("thinking", "speaking");
           chatPanel.classList.remove("processing");
 
           $("core-state").textContent = "STANDING BY";

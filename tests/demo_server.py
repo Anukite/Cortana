@@ -99,7 +99,21 @@ def fake_generate(model, contents, config):
     return text("Demo mode: try 'python', 'open', 'note' or 'files'.")
 
 
-core.client = pytypes.SimpleNamespace(models=pytypes.SimpleNamespace(generate_content=fake_generate))
+def fake_stream(model, contents, config):
+    """Streams a text reply a few words at a time, like the real model."""
+    import time
+    response = fake_generate(model, contents, config)
+    if response.function_calls:
+        yield response
+        return
+    words = response.text.split(" ")
+    for i in range(0, len(words), 3):
+        time.sleep(0.15)
+        yield text(" ".join(words[i:i + 3]) + (" " if i + 3 < len(words) else ""))
+
+
+core.client = pytypes.SimpleNamespace(models=pytypes.SimpleNamespace(
+    generate_content=fake_generate, generate_content_stream=fake_stream))
 core.model = "fake-demo-model"
 
 print(f"Demo server with a fake model: http://127.0.0.1:{PORT}")

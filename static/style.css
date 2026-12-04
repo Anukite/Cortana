@@ -1324,6 +1324,16 @@ body.chat-expanded .chat-panel .composer button {
   gap: 10px;
 }
 
+.typing-status {
+  color: var(--muted, #8aa4b8);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.typing-status:empty {
+  display: none;
+}
+
 .typing-dots {
   display: flex;
   align-items: center;

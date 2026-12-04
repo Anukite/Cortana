@@ -30,6 +30,8 @@ class FakeModels:
         s.calls.append((model, contents)); step = s.script.pop(0)
         if isinstance(step, Exception): raise step
         return step
+    def generate_content_stream(s, model, contents, config):
+        yield s.generate_content(model, contents, config)
 fm = FakeModels()
 j.client = pytypes.SimpleNamespace(models=fm)
 j.model, j.fallback_model = "primary", "backup"

@@ -68,7 +68,7 @@ def text_response(t): return pytypes.SimpleNamespace(function_calls=None, text=t
 script = []; seen = []
 def fake_generate(model, contents, config):
     seen.append(contents); return script.pop(0)
-j.client = pytypes.SimpleNamespace(models=pytypes.SimpleNamespace(generate_content=fake_generate))
+j.client = pytypes.SimpleNamespace(models=pytypes.SimpleNamespace(generate_content=fake_generate, generate_content_stream=lambda **kw: iter([fake_generate(**kw)])))
 j.model = "m"
 script[:] = [fc_response("open_url", {"url": "https://wikipedia.org"}), text_response("I've asked to open Wikipedia; approve the card below.")]
 res = j.respond("open wikipedia")

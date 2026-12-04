@@ -29,7 +29,7 @@ def gen(model, contents, config):
     calls.append((contents, config)); s = script.pop(0)
     if isinstance(s, Exception): raise s
     return s
-j.client = pytypes.SimpleNamespace(models=pytypes.SimpleNamespace(generate_content=gen))
+j.client = pytypes.SimpleNamespace(models=pytypes.SimpleNamespace(generate_content=gen, generate_content_stream=lambda **kw: iter([gen(**kw)])))
 j.model = "m"; j.fallback_model = ""
 
 urls = [("python.org", "https://python.org/a"), ("python.org", "https://python.org/a"),

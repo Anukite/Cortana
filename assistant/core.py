@@ -168,6 +168,9 @@ def is_status_reply(item):
         or item["content"].startswith(LEGACY_STATUS_PREFIXES)
     )
 
+# How many times the model may call tools within one reply.
+MAX_TOOL_ROUNDS = 4
+
 memory_executor = ThreadPoolExecutor(
     max_workers=1,
     thread_name_prefix="assistant-memory"
@@ -243,88 +246,152 @@ class AssistantCore:
 
         return "fatal"
 
+    def _models_to_try(self):
+
+        models = [self.model]
+
+        if self.fallback_model and self.fallback_model != self.model:
+            models.append(self.fallback_model)
+
+        return models
+
+    def _log_model_choice(self, model_index, model_name):
+
+        if model_index == 0:
+            print(f"{ASSISTANT_NAME} using primary model: {model_name}")
+        else:
+            print(f"Primary model failed. Switching to fallback: {model_name}")
+
+    def _recovery_decision(self, error, model_name, attempt, task_name):
+        """
+        What to do after a failed attempt:
+        - "raise":      give up now (bad key or permission)
+        - "next_model": this model won't work; try the fallback model
+        - "retry":      temporary problem; waited, try the same model again
+        """
+
+        kind = self.classify_api_error(error)
+
+        if kind == "auth":
+            print(f"Authentication or permission error from {model_name}: {error}")
+            return "raise"
+
+        if kind == "fatal":
+            print(f"Non-retryable error from {model_name}: {error}")
+            return "next_model"
+
+        if attempt < 2:
+            # 1s, then 2s, kept short so the user isn't left waiting.
+            wait_seconds = 2 ** attempt
+            print(
+                f"{model_name} temporarily unavailable during {task_name}. "
+                f"Retry {attempt + 1}/2 in {wait_seconds} seconds."
+            )
+            time.sleep(wait_seconds)
+            return "retry"
+
+        print(f"{model_name} failed after 3 attempts.")
+        return "next_model"
+
     def generate_with_recovery(self, contents, config, task_name):
-
-        models_to_try = [self.model]
-
-        if (
-            self.fallback_model
-            and self.fallback_model != self.model
-        ):
-            models_to_try.append(self.fallback_model)
 
         last_error = None
 
-        for model_index, model_name in enumerate(models_to_try):
+        for model_index, model_name in enumerate(self._models_to_try()):
 
-            if model_index == 0:
-                print(
-                    f"{ASSISTANT_NAME} using primary model: {model_name}"
-                )
-            else:
-                print(
-                    f"Primary model failed. "
-                    f"Switching to fallback: {model_name}"
-                )
+            self._log_model_choice(model_index, model_name)
 
             for attempt in range(3):
 
                 try:
-
                     response = self.client.models.generate_content(
                         model=model_name,
                         contents=contents,
                         config=config
                     )
-
-                    print(
-                        f"{ASSISTANT_NAME} successfully used: {model_name}"
-                    )
-
+                    print(f"{ASSISTANT_NAME} successfully used: {model_name}")
                     return response
 
                 except Exception as error:
-
                     last_error = error
-
-                    kind = self.classify_api_error(error)
-
-                    if kind == "auth":
-                        print(
-                            f"Authentication or permission error "
-                            f"from {model_name}: {error}"
-                        )
+                    decision = self._recovery_decision(
+                        error, model_name, attempt, task_name
+                    )
+                    if decision == "raise":
                         raise
-
-                    if kind == "fatal":
-                        print(
-                            f"Non-retryable error from {model_name}: "
-                            f"{error}"
-                        )
+                    if decision == "next_model":
                         break
 
-                    if attempt < 2:
+        raise last_error
 
-                        # 1s, then 2s. Kept short because the browser
-                        # waits on this request with no progress shown.
-                        wait_seconds = 2 ** attempt
+    def stream_with_recovery(self, contents, config, task_name):
+        """
+        Like generate_with_recovery, but yields the response in pieces as
+        the model writes it.
 
-                        print(
-                            f"{model_name} temporarily unavailable "
-                            f"during {task_name}. "
-                            f"Retry {attempt + 1}/2 in "
-                            f"{wait_seconds} seconds."
-                        )
+        Retries and the fallback model are only possible BEFORE the first
+        piece arrives: once the user has seen part of an answer, a retry
+        would show a different answer, so a later error is raised instead.
+        """
 
-                        time.sleep(wait_seconds)
+        last_error = None
 
-                    else:
+        for model_index, model_name in enumerate(self._models_to_try()):
 
-                        print(
-                            f"{model_name} failed after 3 attempts."
-                        )
+            self._log_model_choice(model_index, model_name)
+
+            for attempt in range(3):
+
+                started = False
+
+                try:
+                    for chunk in self.client.models.generate_content_stream(
+                        model=model_name,
+                        contents=contents,
+                        config=config
+                    ):
+                        if not started:
+                            started = True
+                            print(f"{ASSISTANT_NAME} streaming from: {model_name}")
+                        yield chunk
+                    return
+
+                except Exception as error:
+                    if started:
+                        raise
+                    last_error = error
+                    decision = self._recovery_decision(
+                        error, model_name, attempt, task_name
+                    )
+                    if decision == "raise":
+                        raise
+                    if decision == "next_model":
+                        break
 
         raise last_error
+
+    @staticmethod
+    def _chunk_parts(chunk):
+        """The parts (text pieces, tool calls) inside one streamed chunk."""
+
+        candidates = getattr(chunk, "candidates", None)
+
+        if candidates:
+            content = candidates[0].content
+            return list(content.parts or []) if content else []
+
+        # Simple responses without candidates (used by the test fakes).
+        parts = []
+
+        if getattr(chunk, "text", None):
+            parts.append(types.Part.from_text(text=chunk.text))
+
+        for call in getattr(chunk, "function_calls", None) or []:
+            parts.append(types.Part.from_function_call(
+                name=call.name, args=dict(call.args or {})
+            ))
+
+        return parts
 
 
     # -------------------------
@@ -756,30 +823,61 @@ If nothing is worth remembering:
     # -------------------------
 
     def respond(self, message):
+        """
+        Answer a message and return the finished result in one piece.
+        Runs exactly the same steps as respond_stream().
+        """
 
-        # Nothing is saved to the conversation history until the model has
-        # actually answered. Error and status replies are shown to the user
-        # but never stored, so they are not fed back to the model as if
-        # the assistant had said them.
+        final = None
+
+        for event in self.respond_stream(message):
+            if event["type"] == "done":
+                final = event
+
+        final = dict(final)
+        final.pop("type")
+        return final
+
+    def respond_stream(self, message):
+        """
+        Answer a message, yielding events as they happen:
+
+        - {"type": "text",   "text": "..."}   a piece of the reply
+        - {"type": "status", "text": "..."}   what's happening (a tool step)
+        - {"type": "action", "action": {...}} a tool call was logged
+        - {"type": "done",   "reply": "...", "actions": [...],
+                             "is_status": bool, ...}  always the last event
+
+        "is_status" is true when "reply" is a status message (an error,
+        not configured, ...) rather than the model's answer.
+
+        Nothing is saved to the conversation history unless the model
+        actually answered. Status replies are shown, never stored, so they
+        are not fed back to the model as if the assistant had said them.
+        """
+
+        turn_actions = []
+        spoken = []
+
+        def done(payload, is_status=False):
+            payload["type"] = "done"
+            payload["actions"] = turn_actions
+            payload["is_status"] = is_status
+            return payload
 
         if not self.is_configured():
-
-            return {
-                "reply": NOT_CONFIGURED_REPLY,
-                "configured": False
-            }
+            yield done({"reply": NOT_CONFIGURED_REPLY, "configured": False}, True)
+            return
 
         # 11 stored messages + the new one = 12 messages of context.
-        # Older databases may still hold status replies saved before this
-        # fix, so those are filtered out here.
+        # Older databases may still hold status replies saved before
+        # they were filtered, so those are left out here.
         recent = [
             item
             for item in self.memory.recent(limit=11)
             if not is_status_reply(item)
         ]
         recent.append({"role": "user", "content": message})
-
-        memory_context = self.get_memory_context()
 
         contents = []
 
@@ -795,62 +893,66 @@ If nothing is worth remembering:
             else:
                 contents.append(types.Content(role=role, parts=[part]))
 
-        system_instruction = (
-            SYSTEM_PROMPT
-            + "\n\nLONG-TERM MEMORY CONTEXT:\n"
-            + memory_context
+        config = types.GenerateContentConfig(
+            system_instruction=(
+                SYSTEM_PROMPT
+                + "\n\nLONG-TERM MEMORY CONTEXT:\n"
+                + self.get_memory_context()
+            ),
+            tools=self.tools,
+            tool_config=types.ToolConfig(
+                function_calling_config=types.FunctionCallingConfig(
+                    mode="AUTO"
+                )
+            )
         )
-
-        # Every tool call made during this turn, so the UI can show
-        # approval cards and the activity log, even if the turn fails.
-        turn_actions = []
-
-        def finish(payload):
-            payload["actions"] = turn_actions
-            return payload
 
         try:
 
-            for _ in range(4):
+            for _ in range(MAX_TOOL_ROUNDS):
 
-                response = self.generate_with_recovery(
-                    contents=contents,
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_instruction,
-                        tools=self.tools,
-                        tool_config=types.ToolConfig(
-                            function_calling_config=types.FunctionCallingConfig(
-                                mode="AUTO"
-                            )
-                        )
-                    ),
-                    task_name="chat response"
-                )
+                model_parts = []
+                calls = []
 
-                function_calls = response.function_calls
+                for chunk in self.stream_with_recovery(
+                    contents, config, "chat response"
+                ):
+                    for part in self._chunk_parts(chunk):
 
-                if not function_calls:
+                        # Keep every part (including hidden "thought
+                        # signatures") to send back with tool results.
+                        model_parts.append(part)
 
-                    reply = response.text
+                        if part.function_call:
+                            calls.append(part.function_call)
+
+                        elif part.text and not part.thought:
+                            spoken.append(part.text)
+                            yield {"type": "text", "text": part.text}
+
+                if not calls:
                     break
 
-                model_content = response.candidates[0].content
-                contents.append(model_content)
+                contents.append(types.Content(role="model", parts=model_parts))
 
                 tool_parts = []
 
-                for call in function_calls:
+                for call in calls:
 
                     arguments = dict(call.args or {})
+                    tool = self.registry.get(call.name)
 
                     print(f"{ASSISTANT_NAME} requested tool: {call.name}")
 
-                    result, action = self.run_tool_call(
-                        call.name,
-                        arguments
-                    )
+                    yield {
+                        "type": "status",
+                        "text": tool.describe(arguments) if tool else call.name
+                    }
 
+                    result, action = self.run_tool_call(call.name, arguments)
                     turn_actions.append(action)
+
+                    yield {"type": "action", "action": action}
 
                     tool_parts.append(
                         types.Part.from_function_response(
@@ -859,46 +961,30 @@ If nothing is worth remembering:
                         )
                     )
 
-                contents.append(
-                    types.Content(
-                        role="user",
-                        parts=tool_parts
-                    )
-                )
+                contents.append(types.Content(role="user", parts=tool_parts))
 
             else:
-
-                return finish({
-                    "reply": TOOL_LIMIT_REPLY,
-                    "configured": True
-                })
+                yield done({"reply": TOOL_LIMIT_REPLY, "configured": True}, True)
+                return
 
         except Exception as error:
-
             print(f"{ASSISTANT_NAME} request failed: {error}")
+            yield done({"reply": REQUEST_FAILED_REPLY, "configured": True}, True)
+            return
 
-            return finish({
-                "reply": REQUEST_FAILED_REPLY,
-                "configured": True
-            })
+        reply = "".join(spoken).strip()
 
         if not reply:
-
-            return finish({
-                "reply": EMPTY_REPLY,
-                "configured": True
-            })
+            yield done({"reply": EMPTY_REPLY, "configured": True}, True)
+            return
 
         # Success: store the exchange as a pair.
         self.memory.add("user", message)
         self.memory.add("assistant", reply)
 
-        memory_executor.submit(
-            self.process_memories_in_background,
-            message
-        )
+        memory_executor.submit(self.process_memories_in_background, message)
 
-        return finish({
+        yield done({
             "reply": reply,
             "configured": True,
             "memories_saved": 0,

@@ -40,7 +40,8 @@ available to you, replace it with one listed in Google AI Studio.
 
 ## Features
 
-- **Chat** with the last 12 messages as context.
+- **Chat** with the last 12 messages as context. Replies stream in as they
+  are written, with a status line while a tool runs ("Search the web for …").
 - **Tools:** system stats, current time, memory search, web search (with
   source links under replies), opening web pages, and files. The model can
   only call tools registered in `assistant/builtin_tools.py`.
