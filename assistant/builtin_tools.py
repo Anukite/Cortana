@@ -213,13 +213,24 @@ def register_file_tools(registry, core):
     registry.register(Tool(
         name="read_file",
         description=(
-            f"Read a text file (.txt, .md, .csv, .json, code, ...) from "
-            f"{location}. Returns its content."
+            f"Read a file from {location}: text files (.txt, .md, .csv, "
+            ".json, code, ...), PDFs and Word documents (.docx). PDF text "
+            "has a '--- Page N ---' line before each page. Returns up to "
+            "20,000 characters; for longer files the result gives "
+            "next_start to read the next part."
         ),
         function=area.read_file,
         risk="read",
         params={
-            "path": Param("string", "File path, e.g. 'notes/ideas.md'.", max_length=300)
+            "path": Param("string", "File path, e.g. 'notes/ideas.md'.", max_length=300),
+            "start": Param(
+                "integer",
+                "Character position to start reading from (the next_start "
+                "of a previous read). Leave out to read from the beginning.",
+                required=False,
+                minimum=0,
+                maximum=5_000_000
+            )
         },
         summarize=lambda args: f"Read {args['path']}"
     ))
@@ -227,9 +238,10 @@ def register_file_tools(registry, core):
     registry.register(Tool(
         name="search_files",
         description=(
-            f"Search inside the text files in {location} for a word or "
-            "phrase (case-insensitive). Also matches file names. Returns "
-            "matching lines with file names and line numbers."
+            f"Search inside the files in {location} (text files, PDFs and "
+            "Word documents) for a word or phrase (case-insensitive). Also "
+            "matches file names. Returns matching lines with file names "
+            "and line numbers (page numbers for PDFs)."
         ),
         function=area.search_files,
         risk="read",
@@ -237,7 +249,7 @@ def register_file_tools(registry, core):
             "query": Param("string", "Word or phrase to find.", max_length=200),
             "path": Param(
                 "string",
-                "Subfolder to search in. Leave empty to search everything.",
+                "Subfolder or single file to search in. Leave empty to search everything.",
                 required=False,
                 max_length=300
             )

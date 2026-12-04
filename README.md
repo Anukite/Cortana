@@ -49,11 +49,14 @@ available to you, replace it with one listed in Google AI Studio.
 - **Tools:** system stats, current time, memory search, web search (with
   source links under replies), opening web pages, and files. The model can
   only call tools registered in `assistant/builtin_tools.py`.
-- **Files:** the assistant can list, read and search text files in ONE folder
+- **Files:** the assistant can list, read and search files in ONE folder
   (`Documents\Cortana` by default; the path is printed at startup and shown on
-  the Actions page). It can create or change `.md`, `.txt`, `.csv` and `.json`
-  notes there, with your approval. It can't delete anything, can't write
-  scripts, and can't reach anything outside that folder.
+  the Actions page): text files, **PDFs** (with page numbers) and **Word
+  `.docx`** files. Long files are read in parts. Scanned PDFs (pictures of
+  pages), password-protected files and the old `.doc` format can't be read.
+  It can create or change `.md`, `.txt`, `.csv` and `.json` notes there, with
+  your approval. It can't delete anything, can't write scripts, and can't
+  reach anything outside that folder.
 - **Approvals:** read-only tools run immediately. Tools that change or send
   something (risk level `write` or `external`) show an approval card in chat
   and on the **Actions** page, and run only after you approve. Requests expire
@@ -82,6 +85,7 @@ available to you, replace it with one listed in Google AI Studio.
 - `assistant/web_search.py` — web search via Tavily or Gemini Google Search
 - `assistant/actions.py` — action log and approval queue
 - `assistant/files.py` — file tools, locked to the files folder
+- `assistant/documents.py` — text from PDF and Word files
 - `tests/` — automated tests (see below)
 - `assistant/memory.py` — SQLite conversation history, memories, suggestions
 - `assistant/monitor.py` — CPU/RAM/disk stats
