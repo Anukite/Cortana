@@ -546,6 +546,82 @@
         font-size: 0.9em;
       }
 
+      /* ATTACHMENTS */
+      .attachment-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 8px 13px 0;
+      }
+
+      .file-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 260px;
+        border: 1px solid #1b4054;
+        background: #0a1c2b;
+        color: #cfeefa;
+        border-radius: 14px;
+        padding: 3px 6px 3px 10px;
+        font: 600 13px Rajdhani;
+      }
+
+      .file-chip span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .file-chip.uploading {
+        opacity: 0.6;
+      }
+
+      .file-chip.failed {
+        border-color: #a14a4a;
+        color: #ffb4b4;
+      }
+
+      .file-chip button {
+        background: none;
+        border: 0;
+        color: #7896a9;
+        cursor: pointer;
+        font-size: 12px;
+        padding: 0 3px;
+      }
+
+      .file-chip button:hover {
+        color: var(--cyan);
+      }
+
+      .message .file-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 6px;
+      }
+
+      .message .file-chip {
+        padding: 2px 10px;
+        font-size: 12px;
+      }
+
+      .composer .attach-button {
+        background: #06131e;
+        border-color: #1b4054;
+        font-size: 16px;
+      }
+
+      .composer .attach-button:hover {
+        border-color: var(--cyan);
+      }
+
+      .chat-panel.drop-target {
+        outline: 2px dashed var(--cyan);
+        outline-offset: -6px;
+      }
+
       /* Small screens hide the sidebar labels; keep the chat controls. */
       @media (max-width: 650px) {
         .sidebar .chat-label {
@@ -561,7 +637,7 @@
     </style>
   </head>
 
-  <body>
+  <body data-assistant-name="{{ assistant_name }}">
     <div class="app-shell">
       <aside class="sidebar">
         <div class="brand">
@@ -724,14 +800,38 @@
               </div>
             </div>
 
+            <div
+              id="attachment-chips"
+              class="attachment-chips"
+              aria-live="polite"
+              hidden
+            ></div>
+
             <form id="chat-form" class="composer">
+              <input
+                type="file"
+                id="file-input"
+                multiple
+                hidden
+                accept=".txt,.md,.markdown,.csv,.tsv,.json,.log,.yaml,.yml,.ini,.cfg,.toml,.xml,.html,.css,.ts,.sql,.pdf,.docx,.png,.jpg,.jpeg,.webp,.heic,.heif"
+              />
+              <button
+                type="button"
+                id="attach-button"
+                class="attach-button"
+                title="Attach a file (or drop it on the chat)"
+                aria-label="Attach a file"
+              >
+                📎
+              </button>
               <input
                 id="message"
                 autocomplete="off"
                 placeholder="Enter a command or ask a question..."
-                required
               />
-              <button type="submit" aria-label="Send message">➤</button>
+              <button type="submit" id="send-button" aria-label="Send message">
+                ➤
+              </button>
             </form>
 
             <div class="chat-note">
@@ -895,7 +995,9 @@
       const $ = (id) => document.getElementById(id);
 
       // Set by the server from ASSISTANT_NAME in assistant/core.py.
-      const ASSISTANT_NAME = {{ assistant_name | tojson }};
+      // Set by the server on <body>; read here so this script contains no
+      // template code (editors check the file before Flask fills it in).
+      const ASSISTANT_NAME = document.body.dataset.assistantName || "Assistant";
       const ASSISTANT_LABEL = ASSISTANT_NAME.toUpperCase();
 
       /* REQUEST PROTECTION
@@ -1068,17 +1170,186 @@
         }
       }
 
+      /* ATTACHMENTS
+         Files are uploaded as soon as they are picked or dropped, then
+         sent with the next message as paths in the uploads folder. */
+      const MAX_ATTACHMENTS = 5;
+      let pendingFiles = []; // { id, name, path, status: uploading|ready|failed, error }
+      let nextFileId = 1;
+
+      function fileChip(name, onRemove) {
+        const chip = document.createElement("span");
+        chip.className = "file-chip";
+
+        const label = document.createElement("span");
+        label.textContent = "📄 " + name;
+        label.title = name;
+        chip.append(label);
+
+        if (onRemove) {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.textContent = "✕";
+          remove.setAttribute("aria-label", "Remove " + name);
+          remove.addEventListener("click", onRemove);
+          chip.append(remove);
+        }
+
+        return chip;
+      }
+
+      function renderPendingFiles() {
+        const box = $("attachment-chips");
+        box.replaceChildren();
+        box.hidden = pendingFiles.length === 0;
+
+        pendingFiles.forEach((file) => {
+          const chip = fileChip(file.name, () => {
+            pendingFiles = pendingFiles.filter((f) => f.id !== file.id);
+            renderPendingFiles();
+          });
+
+          chip.classList.toggle("uploading", file.status === "uploading");
+          chip.classList.toggle("failed", file.status === "failed");
+
+          if (file.status === "uploading") {
+            chip.firstChild.textContent = "⏳ " + file.name;
+          } else if (file.status === "failed") {
+            chip.firstChild.textContent = "⚠ " + file.name;
+            chip.title = file.error;
+          }
+
+          box.append(chip);
+        });
+      }
+
+      async function uploadFile(file) {
+        if (pendingFiles.length >= MAX_ATTACHMENTS) {
+          alert("You can attach up to " + MAX_ATTACHMENTS + " files per message.");
+          return;
+        }
+
+        const entry = {
+          id: nextFileId++,
+          name: file.name,
+          path: null,
+          status: "uploading",
+        };
+        pendingFiles.push(entry);
+        renderPendingFiles();
+
+        try {
+          const form = new FormData();
+          form.append("file", file);
+
+          const r = await fetch("/api/uploads", { method: "POST", body: form });
+          const d = await r.json().catch(() => ({}));
+
+          if (!r.ok) {
+            throw new Error(d.error || "Upload failed.");
+          }
+
+          entry.path = d.path;
+          entry.name = d.name;
+          entry.status = "ready";
+        } catch (e) {
+          entry.status = "failed";
+          entry.error = e.message;
+          addMessage("assistant", "I couldn't attach " + file.name + ": " + e.message);
+        }
+
+        renderPendingFiles();
+      }
+
+      function attachFiles(fileList) {
+        [...fileList].forEach(uploadFile);
+      }
+
+      $("attach-button").addEventListener("click", () => $("file-input").click());
+
+      $("file-input").addEventListener("change", (event) => {
+        attachFiles(event.target.files);
+        event.target.value = "";
+      });
+
+      // Drag and drop onto the chat panel.
+      const chatPanelEl = document.querySelector(".chat-panel");
+      let dragDepth = 0;
+
+      chatPanelEl.addEventListener("dragenter", (event) => {
+        if (!event.dataTransfer || ![...event.dataTransfer.types].includes("Files")) return;
+        event.preventDefault();
+        dragDepth++;
+        chatPanelEl.classList.add("drop-target");
+      });
+
+      chatPanelEl.addEventListener("dragover", (event) => {
+        if (!event.dataTransfer || ![...event.dataTransfer.types].includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      });
+
+      chatPanelEl.addEventListener("dragleave", () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (!dragDepth) chatPanelEl.classList.remove("drop-target");
+      });
+
+      chatPanelEl.addEventListener("drop", (event) => {
+        if (!event.dataTransfer || !event.dataTransfer.files.length) return;
+        event.preventDefault();
+        dragDepth = 0;
+        chatPanelEl.classList.remove("drop-target");
+        attachFiles(event.dataTransfer.files);
+      });
+
+      // A stored user message ends with "[Attached files: a, b. ...]":
+      // show those as chips instead of the raw note.
+      function splitAttachedNote(text) {
+        const marker = "[Attached files: ";
+        const at = text.lastIndexOf(marker);
+
+        if (at === -1 || !text.trimEnd().endsWith("]")) {
+          return { text, files: [] };
+        }
+
+        const list = text.slice(at + marker.length).split(". Open them")[0];
+
+        return {
+          text: text.slice(0, at).trim(),
+          files: list.split(", ").map((path) => path.split("/").pop()),
+        };
+      }
+
+      function addFileChips(messageBox, names) {
+        if (!names.length) return;
+        const row = document.createElement("div");
+        row.className = "file-chips";
+        names.forEach((name) => row.append(fileChip(name)));
+        messageBox.append(row);
+      }
+
       /* CHAT REQUEST */
       $("chat-form").addEventListener("submit", async (event) => {
         event.preventDefault();
 
-        const sendButton = $("chat-form").querySelector("button");
+        const sendButton = $("send-button");
         const messageInput = $("message");
 
         if (sendButton.disabled) return;
 
+        if (pendingFiles.some((f) => f.status === "uploading")) {
+          alert("Please wait until the files finish attaching.");
+          return;
+        }
+
         const message = messageInput.value.trim();
-        if (!message) return;
+        const sentFiles = pendingFiles.filter((f) => f.status === "ready");
+
+        if (!message && !sentFiles.length) return;
+
+        // Failed uploads are dropped; sent ones leave the composer.
+        pendingFiles = [];
+        renderPendingFiles();
 
         // LOCK THE COMPOSER (and the chat list, so the reply can't
         // land in a different chat)
@@ -1088,8 +1359,10 @@
         messageInput.disabled = true;
         messageInput.placeholder = ASSISTANT_NAME + " is processing...";
 
-        addMessage("user", message);
+        const userBox = addMessage("user", message);
+        addFileChips(userBox, sentFiles.map((f) => f.name));
         messageInput.value = "";
+        $("attach-button").disabled = true;
 
         const coreStage = document.querySelector(".core-stage");
         const chatPanel = document.querySelector(".chat-panel");
@@ -1167,7 +1440,11 @@
           const r = await fetch("/api/chat/stream", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ message, conversation_id: currentChat }),
+            body: JSON.stringify({
+              message,
+              conversation_id: currentChat,
+              attachments: sentFiles.map((f) => f.path),
+            }),
           });
 
           if (r.status === 404) {
@@ -1289,6 +1566,7 @@
           refreshStatus();
         }
         setChatBusy(false);
+        $("attach-button").disabled = false;
         sendButton.disabled = false;
         messageInput.disabled = false;
         messageInput.placeholder = "Enter a command or ask a question...";
@@ -2054,6 +2332,13 @@
 
       function addHistoryMessage(item) {
         const role = item.role === "user" ? "user" : "assistant";
+
+        if (role === "user") {
+          const shown = splitAttachedNote(item.content);
+          addFileChips(addMessage("user", shown.text), shown.files);
+          return;
+        }
+
         const box = addMessage(role, item.content);
 
         // Notes about approved or rejected actions.

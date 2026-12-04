@@ -185,6 +185,21 @@ MAX_TOOL_ROUNDS = 6
 # (the API refuses requests over about 20 MB).
 MAX_ATTACHED_BYTES = 14_000_000
 
+ATTACHED_PREFIX = "[Attached files: "
+
+
+def attachment_note(paths):
+    """The line added to a message that has files attached (empty if none)."""
+
+    if not paths:
+        return ""
+
+    return (
+        "\n\n" + ATTACHED_PREFIX + ", ".join(paths)
+        + ". Open them with read_file before answering.]"
+    )
+
+
 TITLE_PROMPT = (
     "Write a short title (2 to 6 words) for a chat that starts with the "
     "exchange below. Use the language of the user's message. Reply with "
@@ -884,7 +899,7 @@ If nothing is worth remembering:
     # CONVERSATION + TOOL CALLING
     # -------------------------
 
-    def respond(self, message, conversation_id=None):
+    def respond(self, message, conversation_id=None, attachments=None):
         """
         Answer a message and return the finished result in one piece.
         Runs exactly the same steps as respond_stream().
@@ -892,7 +907,7 @@ If nothing is worth remembering:
 
         final = None
 
-        for event in self.respond_stream(message, conversation_id):
+        for event in self.respond_stream(message, conversation_id, attachments):
             if event["type"] == "done":
                 final = event
 
@@ -900,7 +915,7 @@ If nothing is worth remembering:
         final.pop("type")
         return final
 
-    def respond_stream(self, message, conversation_id=None):
+    def respond_stream(self, message, conversation_id=None, attachments=None):
         """
         Answer a message, yielding events as they happen:
 
@@ -947,7 +962,11 @@ If nothing is worth remembering:
             )
             if not is_status_reply(item)
         ]
-        recent.append({"role": "user", "content": message})
+        # Files the user attached: the model opens them with read_file.
+        # The note is stored with the message, so later questions in this
+        # chat still know which files were shared.
+        user_text = message + attachment_note(attachments)
+        recent.append({"role": "user", "content": user_text})
 
         contents = []
 
@@ -1073,7 +1092,7 @@ If nothing is worth remembering:
         chat = self.memory.get_conversation(conversation_id)
         first_exchange = chat is not None and chat["message_count"] == 0
 
-        self.memory.add("user", message, conversation_id)
+        self.memory.add("user", user_text, conversation_id)
         self.memory.add("assistant", reply, conversation_id)
 
         if first_exchange:

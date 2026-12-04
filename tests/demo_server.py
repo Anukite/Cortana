@@ -79,9 +79,15 @@ def fake_generate(model, contents, config):
             "open_url": "I've asked to open that page. Approve the card below if you'd like.",
             "write_file": "Here's the note I'd save. Approve the card below and it's yours.",
             "list_files": "You've got an ideas.md in there. Want me to read it?",
+            "read_file": "Got your file. (Demo mode: the fake model can't really read it.)",
         }.get(name, "Done."))
 
     message = (last.text or "").lower()
+
+    # Files attached in the chat: open the first one.
+    if "[attached files: " in message:
+        first = last.text.split("[Attached files: ")[1].split(", ")[0].split(". Open")[0]
+        return call("read_file", {"path": first})
 
     if "python" in message:
         return call("web_search", {"query": "latest Python version"})

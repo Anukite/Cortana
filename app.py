@@ -4,11 +4,16 @@ import json
 from flask import Flask, Response, render_template, request, jsonify
 
 from assistant.core import AssistantCore, ASSISTANT_NAME
+from assistant.files import MAX_ATTACHED_FILES, UPLOADS_FOLDER
+from assistant.toolkit import ToolInputError
 from assistant.monitor import get_system_stats
 from assistant.activity import ActivityLog
 
 
 app = Flask(__name__)
+
+# Biggest request accepted (file uploads); Flask refuses larger ones.
+app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
 
 core = AssistantCore()
 activity = ActivityLog()
@@ -105,50 +110,89 @@ def log_turn(message, result):
     return activity.recent(8)
 
 
+def read_attachments(data):
+    """
+    Files attached to a message: paths returned by /api/uploads. Each
+    must be an existing file in the uploads folder. Returns (paths, error).
+    """
+
+    paths = data.get("attachments") or []
+
+    if not isinstance(paths, list) or len(paths) > MAX_ATTACHED_FILES:
+        return None, f"Attach at most {MAX_ATTACHED_FILES} files per message."
+
+    checked = []
+
+    for path in paths:
+        try:
+            if not isinstance(path, str) or not path.startswith(UPLOADS_FOLDER + "/"):
+                raise ToolInputError("not an upload")
+            file = core.files.resolve(path)
+            if not file.is_file():
+                raise ToolInputError("missing")
+        except ToolInputError:
+            return None, "An attached file was not found. Please attach it again."
+
+        checked.append(core.files.relative(file))
+
+    return checked, None
+
+
 def read_message():
     """
-    The message and the chat it belongs to. Without a conversation_id a
-    new chat is started. Returns (message, conversation_id, error).
+    The message, the chat it belongs to and any attached files. Without
+    a conversation_id a new chat is started.
+    Returns (message, conversation_id, attachments, error).
     """
 
     data = request.get_json(silent=True) or {}
     message = (data.get("message") or "").strip()
 
+    attachments, problem = read_attachments(data)
+
+    if problem:
+        return None, None, None, (jsonify({"error": problem}), 400)
+
+    if not message and attachments:
+        message = "Please take a look at the attached file" + (
+            "s." if len(attachments) > 1 else "."
+        )
+
     if not message:
-        return None, None, (jsonify({"error": "Please enter a message."}), 400)
+        return None, None, None, (jsonify({"error": "Please enter a message."}), 400)
 
     if len(message) > MAX_MESSAGE_LENGTH:
-        return None, None, (jsonify({
+        return None, None, None, (jsonify({
             "error": f"Messages can be at most {MAX_MESSAGE_LENGTH} characters."
         }), 400)
 
     conversation_id = data.get("conversation_id")
 
     if conversation_id is None:
-        return message, core.memory.create_conversation(), None
+        return message, core.memory.create_conversation(), attachments, None
 
     if (
         not isinstance(conversation_id, int)
         or isinstance(conversation_id, bool)
         or not core.memory.get_conversation(conversation_id)
     ):
-        return None, None, (jsonify({"error": "Chat not found."}), 404)
+        return None, None, None, (jsonify({"error": "Chat not found."}), 404)
 
-    return message, conversation_id, None
+    return message, conversation_id, attachments, None
 
 
 @app.post("/api/chat")
 def chat():
     """The whole reply in one response (kept for scripts and tests)."""
 
-    message, conversation_id, error = read_message()
+    message, conversation_id, attachments, error = read_message()
 
     if error:
         return error
 
     try:
 
-        result = core.respond(message, conversation_id)
+        result = core.respond(message, conversation_id, attachments)
         result["activity"] = log_turn(message, result)
 
         return jsonify(result)
@@ -172,7 +216,7 @@ def chat_stream():
     event is always {"type": "done", ...}.
     """
 
-    message, conversation_id, error = read_message()
+    message, conversation_id, attachments, error = read_message()
 
     if error:
         return error
@@ -180,7 +224,7 @@ def chat_stream():
     def events():
 
         try:
-            for event in core.respond_stream(message, conversation_id):
+            for event in core.respond_stream(message, conversation_id, attachments):
 
                 if event["type"] == "done":
                     event["activity"] = log_turn(message, event)
@@ -208,6 +252,34 @@ def chat_stream():
             "X-Accel-Buffering": "no"
         }
     )
+
+
+# -------------------------
+# FILE UPLOADS (attach a file in the chat)
+# -------------------------
+
+@app.post("/api/uploads")
+def upload_file():
+    """Save one attached file to the uploads folder; the chat message refers to it."""
+
+    upload = request.files.get("file")
+
+    if upload is None or not upload.filename:
+        return jsonify({"error": "No file received."}), 400
+
+    try:
+        saved = core.files.save_upload(upload.filename, upload.read())
+    except ToolInputError as error:
+        return jsonify({"error": str(error)}), 400
+
+    activity.add("FILE", f"Attached {saved['name']}"[:120])
+
+    return jsonify(saved), 201
+
+
+@app.errorhandler(413)
+def upload_too_large(error):
+    return jsonify({"error": "That file is too large to attach (max 25 MB)."}), 413
 
 
 # -------------------------

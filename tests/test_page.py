@@ -1,6 +1,6 @@
 """The web page: renders with the assistant's name, and its JavaScript has no syntax errors."""
 
-from helpers import check, finish, TEMP_DIR  # must be the first import
+from helpers import check, finish, PROJECT_ROOT, TEMP_DIR  # must be the first import
 
 import shutil
 import subprocess
@@ -25,13 +25,25 @@ script = html[html.index("<script>") + len("<script>"):html.rindex("</script>")]
 script_file = TEMP_DIR / "page.js"
 script_file.write_text(script, encoding="utf-8")
 
+# Editors check the template file itself, before Flask fills it in, so
+# template code inside the script shows up there as errors.
+template = (PROJECT_ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+raw_script = template[template.index("<script>") + len("<script>"):template.rindex("</script>")]
+check("script in the template file has no template code",
+      "{{" not in raw_script and "{%" not in raw_script)
+
+raw_file = TEMP_DIR / "page-raw.js"
+raw_file.write_text(raw_script, encoding="utf-8")
+
 node = shutil.which("node")
 
 if node:
-    result = subprocess.run([node, "--check", str(script_file)], capture_output=True, text=True)
-    check("page JavaScript has no syntax errors", result.returncode == 0)
-    if result.returncode != 0:
-        print(result.stderr.strip()[-600:])
+    for label, file in [("page JavaScript has no syntax errors", script_file),
+                        ("template file's JavaScript has no syntax errors", raw_file)]:
+        result = subprocess.run([node, "--check", str(file)], capture_output=True, text=True)
+        check(label, result.returncode == 0)
+        if result.returncode != 0:
+            print(result.stderr.strip()[-600:])
 else:
     print("SKIP page JavaScript syntax check (Node.js not installed)")
 

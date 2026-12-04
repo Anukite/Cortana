@@ -59,6 +59,11 @@ available to you, replace it with one listed in Google AI Studio.
   It can create or change `.md`, `.txt`, `.csv` and `.json` notes there, with
   your approval. It can't delete anything, can't write scripts, and can't
   reach anything outside that folder.
+- **Attach files in the chat:** click 📎 or drop files onto the chat (up to 5
+  per message). They are saved in `uploads\` inside the files folder, so the
+  assistant can open them again later in the same chat. Accepted: the file
+  types it can read (text, PDF, Word `.docx`, images), max 25 MB; scripts and
+  programs are refused.
 - **Approvals:** read-only tools run immediately. Tools that change or send
   something (risk level `write` or `external`) show an approval card in chat
   and on the **Actions** page, and run only after you approve. Requests expire
