@@ -173,7 +173,7 @@ class ActionStore:
         if not claimed:
             if action["status"] == "expired":
                 return None, (
-                    "This request expired. Ask J.A.R.V.I.S. again "
+                    "This request expired. Ask again "
                     "if you still want it."
                 )
             return None, f"This action is already {action['status']}."

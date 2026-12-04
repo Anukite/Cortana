@@ -861,7 +861,7 @@ body.chat-expanded .chat-panel .composer button {
   }
 }
 
-/* J.A.R.V.I.S. THINKING STATE */
+/* ASSISTANT THINKING STATE */
 
 .core-stage.thinking .orbit-one {
   animation-duration: 3s;
@@ -896,7 +896,7 @@ body.chat-expanded .chat-panel .composer button {
   animation-duration: 2s;
 }
 
-/* J.A.R.V.I.S. SPEAKING STATE */
+/* ASSISTANT SPEAKING STATE */
 
 .core-stage.speaking .core-glow {
   animation: speaking-energy 0.8s ease-in-out infinite;
@@ -927,7 +927,7 @@ body.chat-expanded .chat-panel .composer button {
   }
 }
 
-/* J.A.R.V.I.S. ERROR STATE */
+/* ASSISTANT ERROR STATE */
 
 .core-stage.error .core-glow {
   background: radial-gradient(
@@ -1009,7 +1009,7 @@ body.chat-expanded .chat-panel .composer button {
 }
 
 /* =================================
-   J.A.R.V.I.S. INTERFACE ANIMATIONS
+   ASSISTANT INTERFACE ANIMATIONS
 ================================= */
 
 /* 1. DASHBOARD PANEL ENTRANCE */

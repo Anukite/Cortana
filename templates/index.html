@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>J.A.R.V.I.S. | Central Command</title>
+    <title>{{ assistant_name }} | Central Command</title>
     <link
       rel="stylesheet"
       href="{{ url_for('static', filename='style.css') }}"
@@ -428,9 +428,9 @@
     <div class="app-shell">
       <aside class="sidebar">
         <div class="brand">
-          <div class="brand-mark">J</div>
+          <div class="brand-mark">{{ assistant_name[0] | upper }}</div>
           <div>
-            <b>J.A.R.V.I.S.</b>
+            <b>{{ assistant_name | upper }}</b>
             <small>PERSONAL AI SYSTEM</small>
           </div>
         </div>
@@ -475,7 +475,7 @@
       <main class="main">
         <header class="topbar">
           <div>
-            <div class="eyebrow">STARK-INSPIRED ASSISTANT INTERFACE</div>
+            <div class="eyebrow">PERSONAL AI ASSISTANT INTERFACE</div>
             <h1 id="page-title">Central Command</h1>
           </div>
 
@@ -491,7 +491,7 @@
           <section class="core-panel panel">
             <div class="panel-heading">
               <span>01 / CENTRAL CORE</span>
-              <span class="subtle">J.A.R.V.I.S. STATUS</span>
+              <span class="subtle">{{ assistant_name | upper }} STATUS</span>
             </div>
 
             <div class="core-stage">
@@ -499,9 +499,9 @@
               <div class="orbit orbit-two"></div>
               <div class="orbit orbit-three"></div>
               <div class="core-glow"></div>
-              <div class="core-letter">J</div>
+              <div class="core-letter">{{ assistant_name[0] | upper }}</div>
               <div class="core-caption">
-                <b>J.A.R.V.I.S.</b>
+                <b>{{ assistant_name | upper }}</b>
                 <small id="core-state">STANDING BY</small>
               </div>
             </div>
@@ -570,7 +570,7 @@
 
             <div id="conversation" class="conversation" aria-live="polite">
               <div class="message assistant">
-                <b>J.A.R.V.I.S.</b>
+                <b>{{ assistant_name | upper }}</b>
                 <p>
                   Good day. Local interface is operational. AI connection status
                   is shown above.
@@ -619,7 +619,7 @@
           <div class="memory-heading">
             <h2>Long-Term Memory</h2>
             <div class="memory-subtitle">
-              Manage information stored in J.A.R.V.I.S.'s local memory database.
+              Manage information stored in {{ assistant_name }}'s local memory database.
             </div>
           </div>
 
@@ -655,7 +655,7 @@
             <textarea
               id="new-memory-content"
               maxlength="500"
-              placeholder="What should J.A.R.V.I.S. remember?"
+              placeholder="What should {{ assistant_name }} remember?"
               required
             ></textarea>
 
@@ -738,7 +738,7 @@
         </section>
 
         <footer>
-          <span>J.A.R.V.I.S. V2.0 HUD</span>
+          <span>{{ assistant_name | upper }} V2.0 HUD</span>
           <span>LOCAL-FIRST DEVELOPMENT BUILD</span>
           <span>ALL SYSTEM READINGS FROM YOUR PC</span>
         </footer>
@@ -748,6 +748,10 @@
     <script>
       const $ = (id) => document.getElementById(id);
 
+      // Set by the server from ASSISTANT_NAME in assistant/core.py.
+      const ASSISTANT_NAME = {{ assistant_name | tojson }};
+      const ASSISTANT_LABEL = ASSISTANT_NAME.toUpperCase();
+
       /* REQUEST PROTECTION
          The server refuses changing requests without this header.
          Other websites cannot add it, so only this page can approve
@@ -755,7 +759,7 @@
       const nativeFetch = window.fetch.bind(window);
       window.fetch = (url, options = {}) => {
         const headers = new Headers(options.headers || {});
-        headers.set("X-JARVIS-Request", "1");
+        headers.set("X-Assistant-Request", "1");
         return nativeFetch(url, { ...options, headers });
       };
 
@@ -772,7 +776,7 @@
         box.className = "message " + role;
 
         const label = document.createElement("b");
-        label.textContent = role === "user" ? "YOU" : "J.A.R.V.I.S.";
+        label.textContent = role === "user" ? "YOU" : ASSISTANT_LABEL;
 
         const p = document.createElement("p");
         p.textContent = text;
@@ -933,7 +937,7 @@
         // LOCK THE COMPOSER
         sendButton.disabled = true;
         messageInput.disabled = true;
-        messageInput.placeholder = "J.A.R.V.I.S. is processing...";
+        messageInput.placeholder = ASSISTANT_NAME + " is processing...";
 
         addMessage("user", message);
         messageInput.value = "";
@@ -953,7 +957,7 @@
         typingIndicator.className = "message assistant typing-indicator";
 
         const typingLabel = document.createElement("b");
-        typingLabel.textContent = "J.A.R.V.I.S.";
+        typingLabel.textContent = ASSISTANT_LABEL;
 
         const dots = document.createElement("div");
         dots.className = "typing-dots";
@@ -991,7 +995,7 @@
 
           if (d.activity) renderActivity(d.activity);
 
-          // Approval cards for actions J.A.R.V.I.S. wants to take.
+          // Approval cards for actions the assistant wants to take.
           (d.actions || [])
             .filter((action) => action.status === "pending")
             .forEach((action) => {

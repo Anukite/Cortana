@@ -1,5 +1,5 @@
 """
-Web search for J.A.R.V.I.S.
+Web search for the assistant.
 
 Two providers, picked automatically:
 - Tavily (used when TAVILY_API_KEY is set in .env): a search API built

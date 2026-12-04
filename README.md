@@ -1,4 +1,4 @@
-# J.A.R.V.I.S. — Local AI Assistant
+# Cortana — Local AI Assistant
 
 A small local-first assistant: Python + Flask + SQLite + HTML/CSS, using
 Google Gemini for AI replies. It provides a HUD-style chat interface, live
@@ -13,13 +13,13 @@ approval center, and a few read-only tools. AI replies require a Gemini API key.
 
 ## Run
 
-1. Extract the project into a folder such as `C:\JARVIS`.
+1. Extract the project into a folder such as `C:\Cortana`.
 2. Double-click `run_windows.bat`.
 3. On first run, the script creates a virtual environment, installs dependencies,
    and creates `.env` from `.env.example`.
 4. Open the local address shown in the terminal: `http://127.0.0.1:5000`.
 5. To enable AI, open `.env`, set `GEMINI_API_KEY` and `GEMINI_MODEL`
-   (optionally `GEMINI_FALLBACK_MODEL`), save, and restart J.A.R.V.I.S.
+   (optionally `GEMINI_FALLBACK_MODEL`), save, and restart the app.
 
 ## Configuration (`.env`)
 
@@ -64,9 +64,10 @@ available to you, replace it with one listed in Google AI Studio.
 ## Current structure
 
 - `app.py` — local web server, chat, status and memory endpoints
-- `assistant/core.py` — Gemini coordination, chat loop, memory extraction
+- `assistant/core.py` — Gemini coordination, chat loop, memory extraction;
+  `ASSISTANT_NAME` here sets the assistant's name everywhere
 - `assistant/toolkit.py` — tool registry: schemas, validation, risk levels
-- `assistant/builtin_tools.py` — the tools J.A.R.V.I.S. can use (add new ones here)
+- `assistant/builtin_tools.py` — the tools the assistant can use (add new ones here)
 - `assistant/web_search.py` — web search via Tavily or Gemini Google Search
 - `assistant/actions.py` — action log and approval queue
 - `assistant/memory.py` — SQLite conversation history, memories, suggestions
@@ -74,4 +75,5 @@ available to you, replace it with one listed in Google AI Studio.
 - `assistant/activity.py` — in-memory activity log shown in the HUD
 - `templates/` — interface structure
 - `static/` — interface styling
-- `jarvis_memory.db` — local database (created on first run)
+- `jarvis_memory.db` — local database (created on first run; keeps its original
+  name so existing memories and history carry over)

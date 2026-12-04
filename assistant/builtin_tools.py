@@ -1,5 +1,5 @@
 """
-The tools J.A.R.V.I.S. can use.
+The tools the assistant can use.
 
 To add a tool:
 1. Write a function that takes keyword arguments and returns a dict
@@ -118,7 +118,7 @@ def register_builtin_tools(registry, core):
         params={
             "query": Param(
                 "string",
-                "Words or topic to search for, e.g. 'python' or 'jarvis project'.",
+                "Words or topic to search for, e.g. 'python' or 'home server project'.",
                 max_length=200
             )
         },

@@ -17,7 +17,14 @@ from assistant.builtin_tools import register_builtin_tools
 
 load_dotenv()
 
-SYSTEM_PROMPT = """You are J.A.R.V.I.S., a capable, calm personal AI assistant.
+# The assistant's name, used in the prompt, the interface and the logs.
+# Change it here to rename the assistant everywhere.
+ASSISTANT_NAME = "Cortana"
+
+SYSTEM_PROMPT = f"""You are {ASSISTANT_NAME}, a capable, calm personal AI assistant.
+Your name is {ASSISTANT_NAME}. Older messages in the conversation may call you
+J.A.R.V.I.S.; that was your previous name. Always introduce yourself as
+{ASSISTANT_NAME}.
 
 Be clear, practical, intelligent, and concise.
 
@@ -114,11 +121,11 @@ def is_status_reply(item):
 
 memory_executor = ThreadPoolExecutor(
     max_workers=1,
-    thread_name_prefix="jarvis-memory"
+    thread_name_prefix="assistant-memory"
 )
 
 
-class JarvisCore:
+class AssistantCore:
 
     def __init__(self):
 
@@ -203,7 +210,7 @@ class JarvisCore:
 
             if model_index == 0:
                 print(
-                    f"J.A.R.V.I.S. using primary model: {model_name}"
+                    f"{ASSISTANT_NAME} using primary model: {model_name}"
                 )
             else:
                 print(
@@ -222,7 +229,7 @@ class JarvisCore:
                     )
 
                     print(
-                        f"J.A.R.V.I.S. successfully used: {model_name}"
+                        f"{ASSISTANT_NAME} successfully used: {model_name}"
                     )
 
                     return response
@@ -413,13 +420,13 @@ class JarvisCore:
 
         # Runs on the single memory worker thread and reuses this
         # instance's Gemini client and database, instead of building a
-        # whole new JarvisCore (client + DB setup) for every message.
+        # whole new AssistantCore (client + DB setup) for every message.
         try:
 
             result = self.form_memories(user_message)
 
             print(
-                "J.A.R.V.I.S. background memory processing completed. "
+                f"{ASSISTANT_NAME} background memory processing completed. "
                 f"Saved: {result['saved']}, "
                 f"Suggestions: {len(result['update_suggestions'])}"
             )
@@ -702,7 +709,7 @@ If nothing is worth remembering:
         # Nothing is saved to the conversation history until the model has
         # actually answered. Error and status replies are shown to the user
         # but never stored, so they are not fed back to the model as if
-        # J.A.R.V.I.S. had said them.
+        # the assistant had said them.
 
         if not self.is_configured():
 
@@ -785,7 +792,7 @@ If nothing is worth remembering:
 
                     arguments = dict(call.args or {})
 
-                    print(f"J.A.R.V.I.S. requested tool: {call.name}")
+                    print(f"{ASSISTANT_NAME} requested tool: {call.name}")
 
                     result, action = self.run_tool_call(
                         call.name,
@@ -817,7 +824,7 @@ If nothing is worth remembering:
 
         except Exception as error:
 
-            print(f"J.A.R.V.I.S. request failed: {error}")
+            print(f"{ASSISTANT_NAME} request failed: {error}")
 
             return finish({
                 "reply": REQUEST_FAILED_REPLY,

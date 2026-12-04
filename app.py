@@ -1,17 +1,17 @@
 
 from flask import Flask, render_template, request, jsonify
 
-from assistant.core import JarvisCore
+from assistant.core import AssistantCore, ASSISTANT_NAME
 from assistant.monitor import get_system_stats
 from assistant.activity import ActivityLog
 
 
 app = Flask(__name__)
 
-jarvis = JarvisCore()
+core = AssistantCore()
 activity = ActivityLog()
 
-activity.add("SYSTEM", "J.A.R.V.I.S. interface initialized")
+activity.add("SYSTEM", f"{ASSISTANT_NAME} interface initialized")
 
 
 MEMORY_CATEGORIES = {
@@ -38,7 +38,7 @@ def protect_local_server():
     """
     The server only listens on this computer, but any web page open in
     your browser can still try to send requests to 127.0.0.1. Now that
-    approving an action makes J.A.R.V.I.S. do things, block that:
+    approving an action makes the assistant do things, block that:
 
     - Host check: stops "DNS rebinding", where an attacker's domain is
       made to point at 127.0.0.1.
@@ -52,7 +52,7 @@ def protect_local_server():
         return jsonify({"error": "Unknown host."}), 403
 
     if request.method not in ("GET", "HEAD", "OPTIONS"):
-        if request.headers.get("X-JARVIS-Request") != "1":
+        if request.headers.get("X-Assistant-Request") != "1":
             return jsonify({"error": "Request blocked."}), 403
 
 
@@ -62,7 +62,7 @@ def protect_local_server():
 
 @app.get("/")
 def home():
-    return render_template("index.html")
+    return render_template("index.html", assistant_name=ASSISTANT_NAME)
 
 
 # -------------------------
@@ -74,7 +74,7 @@ def status():
 
     return jsonify({
         "system": get_system_stats(),
-        "ai_configured": jarvis.is_configured(),
+        "ai_configured": core.is_configured(),
         "voice": "not_connected",
         "activity": activity.recent(8)
     })
@@ -95,7 +95,7 @@ def chat():
 
     try:
 
-        result = jarvis.respond(message)
+        result = core.respond(message)
 
         activity.add("USER", message[:120])
 
@@ -106,7 +106,7 @@ def chat():
                 f"{action['status'].upper()}"
             )
 
-        activity.add("JARVIS", "Response generated")
+        activity.add(ASSISTANT_NAME.upper(), "Response generated")
 
         result["activity"] = activity.recent(8)
 
@@ -114,7 +114,7 @@ def chat():
 
     except Exception:
 
-        app.logger.exception("J.A.R.V.I.S. request failed")
+        app.logger.exception(f"{ASSISTANT_NAME} request failed")
 
         activity.add("ERROR", "Chat request failed; see terminal")
 
@@ -139,7 +139,7 @@ def get_memories():
 
         limit = min(max(int(request.args.get("limit", 100)), 1), 200)
 
-        memories = jarvis.memory.get_memories(
+        memories = core.memory.get_memories(
             category=category,
             limit=limit
         )
@@ -178,7 +178,7 @@ def create_memory():
 
     try:
 
-        memory_id = jarvis.memory.save_memory(category, content)
+        memory_id = core.memory.save_memory(category, content)
 
         activity.add("MEMORY", f"Memory saved: {category}")
 
@@ -208,7 +208,7 @@ def update_memory(memory_id):
 
     try:
 
-        updated = jarvis.memory.update_memory(memory_id, content)
+        updated = core.memory.update_memory(memory_id, content)
 
         if not updated:
             return jsonify({"error": "Memory not found."}), 404
@@ -232,7 +232,7 @@ def delete_memory(memory_id):
 
     try:
 
-        deleted = jarvis.memory.delete_memory(memory_id)
+        deleted = core.memory.delete_memory(memory_id)
 
         if not deleted:
             return jsonify({"error": "Memory not found."}), 404
@@ -260,7 +260,7 @@ def get_memory_suggestions():
 
     try:
 
-        suggestions = jarvis.memory.get_pending_suggestions()
+        suggestions = core.memory.get_pending_suggestions()
 
         return jsonify({
             "suggestions": suggestions,
@@ -281,7 +281,7 @@ def approve_memory_suggestion(suggestion_id):
 
     try:
 
-        result = jarvis.memory.resolve_memory_suggestion(
+        result = core.memory.resolve_memory_suggestion(
             suggestion_id,
             approve=True
         )
@@ -315,7 +315,7 @@ def reject_memory_suggestion(suggestion_id):
 
     try:
 
-        result = jarvis.memory.resolve_memory_suggestion(
+        result = core.memory.resolve_memory_suggestion(
             suggestion_id,
             approve=False
         )
@@ -350,7 +350,7 @@ def reject_memory_suggestion(suggestion_id):
 
 @app.get("/api/tools")
 def list_tools():
-    return jsonify({"tools": jarvis.registry.catalog()})
+    return jsonify({"tools": core.registry.catalog()})
 
 
 @app.get("/api/actions")
@@ -362,8 +362,8 @@ def list_actions():
         return jsonify({"error": "Invalid limit."}), 400
 
     return jsonify({
-        "actions": jarvis.actions.recent(limit),
-        "pending": jarvis.actions.pending()
+        "actions": core.actions.recent(limit),
+        "pending": core.actions.pending()
     })
 
 
@@ -371,7 +371,7 @@ def list_actions():
 def approve_action(action_id):
 
     try:
-        action = jarvis.approve_action(action_id)
+        action = core.approve_action(action_id)
 
     except ValueError as error:
         return jsonify({"error": str(error)}), 409
@@ -392,7 +392,7 @@ def approve_action(action_id):
 def reject_action(action_id):
 
     try:
-        action = jarvis.reject_action(action_id)
+        action = core.reject_action(action_id)
 
     except ValueError as error:
         return jsonify({"error": str(error)}), 409

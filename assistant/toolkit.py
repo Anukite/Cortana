@@ -1,5 +1,5 @@
 """
-Tool framework for J.A.R.V.I.S.
+Tool framework for the assistant.
 
 Every tool is declared once, in one place, with:
 - a name and a description the model reads to decide when to use it,
