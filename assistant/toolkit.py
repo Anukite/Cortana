@@ -48,10 +48,17 @@ class Param:
     max_length: int | None = None  # strings only
     minimum: float | None = None    # numbers only
     maximum: float | None = None    # numbers only
+    # strings only: the value must be one of these (e.g. file write modes)
+    choices: tuple[str, ...] | None = None
+    # strings only: trim surrounding whitespace. Turn off for content
+    # where exact spacing matters, such as the text of a file.
+    strip: bool = True
 
     def __post_init__(self):
         if self.type not in _SCHEMA_TYPES:
             raise ValueError(f"Unsupported parameter type: {self.type}")
+        if self.choices is not None and self.type != "string":
+            raise ValueError("choices are only supported for strings")
 
 
 @dataclass
@@ -64,6 +71,11 @@ class Tool:
     # Turns validated arguments into a short, human-readable sentence
     # for the approval card and the action log, e.g. "Open https://...".
     summarize: Callable[[dict], str] | None = None
+    # Optional check run BEFORE an approval card is created, with the
+    # same arguments as `function`. Raise ToolInputError to refuse a
+    # request that could never succeed, so the user isn't asked to
+    # approve it. (The function still checks again when it runs.)
+    precheck: Callable[..., None] | None = None
 
     def __post_init__(self):
         if self.risk not in RISK_LEVELS:
@@ -87,13 +99,20 @@ class Tool:
         return f"{self.name}({shown})"
 
     def declaration(self):
-        properties = {
-            name: types.Schema(
+        properties = {}
+
+        for name, param in self.params.items():
+
+            schema = types.Schema(
                 type=_SCHEMA_TYPES[param.type],
                 description=param.description
             )
-            for name, param in self.params.items()
-        }
+
+            if param.choices:
+                schema.enum = list(param.choices)
+                schema.format = "enum"
+
+            properties[name] = schema
 
         return types.FunctionDeclaration(
             name=self.name,
@@ -144,14 +163,20 @@ class Tool:
             if not isinstance(value, str):
                 raise ToolInputError(f"{name} must be text.")
 
-            value = value.strip()
+            if param.strip:
+                value = value.strip()
 
-            if param.required and not value:
+            if param.required and not value.strip():
                 raise ToolInputError(f"{name} cannot be empty.")
 
             if param.max_length and len(value) > param.max_length:
                 raise ToolInputError(
                     f"{name} is too long (max {param.max_length} characters)."
+                )
+
+            if param.choices and value not in param.choices:
+                raise ToolInputError(
+                    f"{name} must be one of: {', '.join(param.choices)}."
                 )
 
             return value

@@ -283,6 +283,27 @@
         overflow-wrap: anywhere;
       }
 
+      .action-preview-label {
+        margin-top: 10px;
+        color: #8ba9b9;
+        font-size: 10px;
+        letter-spacing: 1px;
+      }
+
+      .action-preview {
+        margin: 4px 0 0;
+        max-height: 220px;
+        overflow: auto;
+        padding: 10px 12px;
+        background: rgba(0, 0, 0, 0.35);
+        border: 1px solid #28516a;
+        border-radius: 5px;
+        color: #d9eaf2;
+        font: 12px/1.5 Consolas, monospace;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
       .action-status {
         margin-top: 10px;
         color: #75cce9;
@@ -1450,11 +1471,28 @@
         invalid: "Invalid request — nothing was done",
       };
 
-      function formatArguments(args) {
+      // Long or multi-line values (like a note's text) are shown in a
+      // preview box instead of squeezed into the one-line summary.
+      function isLongValue(value) {
+        return (
+          typeof value === "string" &&
+          (value.length > 120 || value.includes(String.fromCharCode(10)))
+        );
+      }
+
+      function formatArguments(args, { shortOnly = false } = {}) {
         const entries = Object.entries(args || {});
         if (!entries.length) return "";
         return entries
-          .map(([key, value]) => key + ": " + JSON.stringify(value))
+          .map(([key, value]) => {
+            if (isLongValue(value)) {
+              return shortOnly
+                ? null
+                : key + ": " + JSON.stringify(value.slice(0, 80) + "…");
+            }
+            return key + ": " + JSON.stringify(value);
+          })
+          .filter(Boolean)
           .join("  ·  ");
       }
 
@@ -1500,16 +1538,28 @@
 
         const details = document.createElement("div");
         details.className = "action-details";
-        details.textContent =
-          action.tool +
-          (formatArguments(action.arguments)
-            ? "  ·  " + formatArguments(action.arguments)
-            : "");
+        const shortArgs = formatArguments(action.arguments, { shortOnly: true });
+        details.textContent = action.tool + (shortArgs ? "  ·  " + shortArgs : "");
 
         const status = document.createElement("div");
         status.className = "action-status";
 
         card.append(label, summary, details);
+
+        Object.entries(action.arguments || {}).forEach(([key, value]) => {
+          if (!isLongValue(value)) return;
+
+          const previewLabel = document.createElement("div");
+          previewLabel.className = "action-preview-label";
+          previewLabel.textContent =
+            key.toUpperCase() + " · " + value.length.toLocaleString() + " CHARACTERS";
+
+          const preview = document.createElement("pre");
+          preview.className = "action-preview";
+          preview.textContent = value;
+
+          card.append(previewLabel, preview);
+        });
 
         if (action.status === "pending") {
           const buttons = document.createElement("div");
@@ -1682,7 +1732,8 @@
               tools.tools.length +
               " · " +
               needApproval.length +
-              " NEED APPROVAL";
+              " NEED APPROVAL" +
+              (tools.files_dir ? " · FILES FOLDER: " + tools.files_dir : "");
           }
         } catch (error) {
           $("action-log").replaceChildren();

@@ -11,6 +11,7 @@ Raise ToolInputError for problems the model can fix (bad input); any
 other exception is reported to the model as a generic tool failure.
 """
 
+import os
 import webbrowser
 from datetime import datetime
 from urllib.parse import urlparse
@@ -18,6 +19,9 @@ from urllib.parse import urlparse
 from assistant.monitor import get_system_stats
 from assistant.toolkit import Param, Tool, ToolInputError
 from assistant.web_search import make_web_search
+from assistant.files import (
+    FileArea, WRITE_MODES, MAX_WRITE_CHARS, default_files_dir
+)
 
 
 # -------------------------
@@ -165,4 +169,114 @@ def register_builtin_tools(registry, core):
             )
         },
         summarize=lambda args: f"Open {args['url']} in your browser"
+    ))
+
+    register_file_tools(registry, core)
+
+
+def register_file_tools(registry, core):
+
+    # Imported here: assistant.core imports this module.
+    from assistant.core import ASSISTANT_NAME
+
+    folder = (
+        os.getenv("ASSISTANT_FILES_DIR", "").strip()
+        or default_files_dir(ASSISTANT_NAME)
+    )
+    area = FileArea(folder)
+    core.files = area
+
+    location = (
+        "the user's files folder (the only folder you can access; "
+        "paths are relative to it, e.g. 'notes/ideas.md')"
+    )
+
+    registry.register(Tool(
+        name="list_files",
+        description=(
+            f"List the files and subfolders in {location}. Use it to see "
+            "what's there before reading or writing."
+        ),
+        function=area.list_files,
+        risk="read",
+        params={
+            "path": Param(
+                "string",
+                "Subfolder to list. Leave empty for the top of the files folder.",
+                required=False,
+                max_length=300
+            )
+        },
+        summarize=lambda args: f"List files in {args.get('path') or 'your files folder'}"
+    ))
+
+    registry.register(Tool(
+        name="read_file",
+        description=(
+            f"Read a text file (.txt, .md, .csv, .json, code, ...) from "
+            f"{location}. Returns its content."
+        ),
+        function=area.read_file,
+        risk="read",
+        params={
+            "path": Param("string", "File path, e.g. 'notes/ideas.md'.", max_length=300)
+        },
+        summarize=lambda args: f"Read {args['path']}"
+    ))
+
+    registry.register(Tool(
+        name="search_files",
+        description=(
+            f"Search inside the text files in {location} for a word or "
+            "phrase (case-insensitive). Also matches file names. Returns "
+            "matching lines with file names and line numbers."
+        ),
+        function=area.search_files,
+        risk="read",
+        params={
+            "query": Param("string", "Word or phrase to find.", max_length=200),
+            "path": Param(
+                "string",
+                "Subfolder to search in. Leave empty to search everything.",
+                required=False,
+                max_length=300
+            )
+        },
+        summarize=lambda args: f"Search your files for \"{args['query']}\""
+    ))
+
+    registry.register(Tool(
+        name="write_file",
+        description=(
+            f"Create or change a note in {location}. Only .md, .txt, .csv "
+            "and .json files (.md is added if no extension is given). "
+            "Requires the user's approval before it runs. Nothing can be "
+            "deleted. Read an existing file before overwriting it."
+        ),
+        function=area.write_file,
+        risk="write",
+        params={
+            "path": Param(
+                "string",
+                "File path, e.g. 'notes/shopping.md'. Missing subfolders are created.",
+                max_length=300
+            ),
+            "content": Param(
+                "string",
+                "The exact text to write.",
+                max_length=MAX_WRITE_CHARS,
+                strip=False
+            ),
+            "mode": Param(
+                "string",
+                (
+                    "'create' for a new file (fails if it exists), 'append' "
+                    "to add to the end, 'overwrite' to replace the whole file."
+                ),
+                required=False,
+                choices=WRITE_MODES
+            )
+        },
+        summarize=area.describe_write,
+        precheck=area.precheck_write
     ))

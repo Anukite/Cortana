@@ -29,6 +29,7 @@ approval center, and a few read-only tools. AI replies require a Gemini API key.
 | `GEMINI_MODEL`          | yes      | Model ID used for chat and memory extraction                  |
 | `GEMINI_FALLBACK_MODEL` | no       | Model tried when the primary one is overloaded or unavailable |
 | `TAVILY_API_KEY`        | no       | Web search via Tavily (free plan at tavily.com)               |
+| `ASSISTANT_FILES_DIR`   | no       | The one folder the assistant can use (default `Documents\Cortana`) |
 
 Web search uses Tavily when `TAVILY_API_KEY` is set. Without it, it falls
 back to Gemini's Google Search, which needs Google Search quota on your
@@ -41,8 +42,13 @@ available to you, replace it with one listed in Google AI Studio.
 
 - **Chat** with the last 12 messages as context.
 - **Tools:** system stats, current time, memory search, web search (with
-  source links under replies) and opening web pages. The model can only call
-  tools registered in `assistant/builtin_tools.py`.
+  source links under replies), opening web pages, and files. The model can
+  only call tools registered in `assistant/builtin_tools.py`.
+- **Files:** the assistant can list, read and search text files in ONE folder
+  (`Documents\Cortana` by default; the path is printed at startup and shown on
+  the Actions page). It can create or change `.md`, `.txt`, `.csv` and `.json`
+  notes there, with your approval. It can't delete anything, can't write
+  scripts, and can't reach anything outside that folder.
 - **Approvals:** read-only tools run immediately. Tools that change or send
   something (risk level `write` or `external`) show an approval card in chat
   and on the **Actions** page, and run only after you approve. Requests expire
@@ -70,6 +76,8 @@ available to you, replace it with one listed in Google AI Studio.
 - `assistant/builtin_tools.py` — the tools the assistant can use (add new ones here)
 - `assistant/web_search.py` — web search via Tavily or Gemini Google Search
 - `assistant/actions.py` — action log and approval queue
+- `assistant/files.py` — file tools, locked to the files folder
+- `tests/` — automated tests (see below)
 - `assistant/memory.py` — SQLite conversation history, memories, suggestions
 - `assistant/monitor.py` — CPU/RAM/disk stats
 - `assistant/activity.py` — in-memory activity log shown in the HUD
@@ -77,3 +85,21 @@ available to you, replace it with one listed in Google AI Studio.
 - `static/` — interface styling
 - `jarvis_memory.db` — local database (created on first run; keeps its original
   name so existing memories and history carry over)
+
+## Tests
+
+Run all tests before committing changes:
+
+```
+.venv\Scripts\python tests\run_all.py
+```
+
+Tests never use your API keys, database or files: they run against fake
+models and a temporary folder (see `tests/helpers.py`).
+
+To click through the interface without using your API quota, run a demo copy
+with a fake model on http://127.0.0.1:5055:
+
+```
+.venv\Scripts\python tests\demo_server.py
+```

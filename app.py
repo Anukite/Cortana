@@ -350,7 +350,10 @@ def reject_memory_suggestion(suggestion_id):
 
 @app.get("/api/tools")
 def list_tools():
-    return jsonify({"tools": core.registry.catalog()})
+    return jsonify({
+        "tools": core.registry.catalog(),
+        "files_dir": str(core.files.root)
+    })
 
 
 @app.get("/api/actions")
@@ -407,6 +410,8 @@ def reject_action(action_id):
 # -------------------------
 
 if __name__ == "__main__":
+
+    print(f"{ASSISTANT_NAME} files folder: {core.files.root}")
 
     app.run(
         host="127.0.0.1",

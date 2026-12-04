@@ -1,0 +1,107 @@
+"""
+A demo copy of the app with a FAKE model, for clicking through the
+interface without using any API quota:
+
+    .venv\\Scripts\\python tests\\demo_server.py
+
+Then open http://127.0.0.1:5055. It uses a temporary database and files
+folder (never your real ones), and "opening" a web page only prints it.
+
+Messages the fake model understands:
+- anything with "python"  -> web search with source links
+- anything with "open"    -> open_url approval card
+- anything with "note"    -> write_file approval card with a preview
+- anything with "files"   -> lists the (temporary) files folder
+- anything else           -> a plain reply
+"""
+
+from helpers import FILES_DIR  # must be the first import
+
+import types as pytypes
+
+from google.genai import types
+
+import assistant.builtin_tools as builtin_tools
+import assistant.core as core_module
+
+PORT = 5055
+
+builtin_tools.webbrowser.open = lambda url, new=0: print("WOULD OPEN", url) or True
+core_module.memory_executor.submit = lambda *a, **k: None
+
+import app as app_module  # noqa: E402
+
+app_module.ALLOWED_HOSTS.update({f"127.0.0.1:{PORT}", f"localhost:{PORT}"})
+core = app_module.core
+
+(FILES_DIR / "ideas.md").write_text("# Ideas\n- home server\n", encoding="utf-8")
+
+
+def call(name, args):
+    content = types.Content(
+        role="model",
+        parts=[types.Part.from_function_call(name=name, args=args)]
+    )
+    return pytypes.SimpleNamespace(
+        function_calls=[pytypes.SimpleNamespace(name=name, args=args)],
+        candidates=[pytypes.SimpleNamespace(content=content)],
+        text=None
+    )
+
+
+def text(reply):
+    return pytypes.SimpleNamespace(function_calls=None, text=reply)
+
+
+def fake_generate(model, contents, config):
+
+    # The web_search tool's own request (Gemini Google Search fallback).
+    if config.tools and config.tools[0].google_search is not None:
+        chunks = [
+            types.GroundingChunk(web=types.GroundingChunkWeb(uri=url, title=title))
+            for title, url in [
+                ("python.org", "https://www.python.org/downloads/"),
+                ("wikipedia.org", "https://en.wikipedia.org/wiki/Python_(programming_language)"),
+            ]
+        ]
+        candidate = types.Candidate(
+            content=types.Content(role="model", parts=[types.Part.from_text(text="Python 3.15 is the latest release.")]),
+            grounding_metadata=types.GroundingMetadata(grounding_chunks=chunks)
+        )
+        return types.GenerateContentResponse(candidates=[candidate])
+
+    last = contents[-1].parts[-1]
+
+    if last.function_response:
+        name = last.function_response.name
+        return text({
+            "web_search": "Python 3.15 is the latest release, according to python.org.",
+            "open_url": "I've asked to open that page. Approve the card below if you'd like.",
+            "write_file": "Here's the note I'd save. Approve the card below and it's yours.",
+            "list_files": "You've got an ideas.md in there. Want me to read it?",
+        }.get(name, "Done."))
+
+    message = (last.text or "").lower()
+
+    if "python" in message:
+        return call("web_search", {"query": "latest Python version"})
+    if "open" in message:
+        return call("open_url", {"url": "https://www.wikipedia.org"})
+    if "note" in message:
+        return call("write_file", {
+            "path": "notes/shopping",
+            "content": "# Shopping\n\n- milk\n- eggs\n- coffee (the good one)\n",
+            "mode": "create"
+        })
+    if "files" in message:
+        return call("list_files", {})
+
+    return text("Demo mode: try 'python', 'open', 'note' or 'files'.")
+
+
+core.client = pytypes.SimpleNamespace(models=pytypes.SimpleNamespace(generate_content=fake_generate))
+core.model = "fake-demo-model"
+
+print(f"Demo server with a fake model: http://127.0.0.1:{PORT}")
+print(f"Temporary files folder: {FILES_DIR}")
+app_module.app.run(host="127.0.0.1", port=PORT)
