@@ -2338,6 +2338,15 @@
         }
       });
 
+      // The desktop app's shortcut (Ctrl+Alt+C) calls this: show the
+      // chat and start listening. Pressed while she listens, it sends.
+      window.cortanaSummoned = () => {
+        showPanel("CORE");
+        const mic = $("mic-button");
+        if (!mic.disabled) mic.click();
+        else $("message").focus();
+      };
+
       // Escape cancels listening without sending.
       document.addEventListener("keydown", (event) => {
         if (event.key !== "Escape" || !listening) return;

@@ -31,8 +31,21 @@ To start her from the Desktop or Start menu, right-click
 shortcuts with her icon. To keep her on the taskbar, right-click Cortana in
 Start → **Pin to taskbar** (Windows only lets you do that yourself). Run it
 again if you move the project folder. It starts the
-local server itself and stops it when you close the window; if
-`run_windows.bat` is already running, it just connects to it.
+local server itself; if `run_windows.bat` is already running, it just
+connects to it.
+
+- **Always at hand:** press **Ctrl+Alt+C** anywhere (in any app or game)
+  and she comes to the front and starts listening; press it again to send
+  what you said. If another program uses Ctrl+Alt+C, it's **Win+Alt+C**
+  (her icon's menu shows which).
+- **Icon by the clock:** closing her window only hides her there. Click
+  the icon to open her; right-click it for **Start with Windows** and
+  **Quit Cortana** (which stops her and the local server). Windows puts
+  new icons under the **^** arrow; drag her out next to the clock to keep
+  her visible.
+- **Start with Windows** (off unless you tick it): she starts hidden by the
+  clock when you sign in, ready for the shortcut. It's listed under Task
+  Manager → Startup apps like any other program.
 
 - She opens centered on the screen your mouse is on, sized to fit it.
 - **Fullscreen:** press **F11** or click **⛶ Fullscreen** (top right) for

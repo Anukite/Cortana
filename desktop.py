@@ -6,9 +6,11 @@ browser tab.
     .venv\\Scripts\\python desktop.py        (or double-click run_desktop.bat)
 
 If the server is already running (run_windows.bat), the window just
-connects to it; otherwise it starts the server itself and stops it when
-the window closes. Nothing leaves this computer that didn't before: the
-window only ever shows the local page.
+connects to it; otherwise it starts the server itself. Closing the window
+hides her by the clock; Quit (her icon's menu) stops her and the server.
+Ctrl+Alt+C brings her back and starts listening (desktop_background.py).
+Nothing leaves this computer that didn't before: the window only ever
+shows the local page.
 """
 
 import ctypes
@@ -21,6 +23,8 @@ import time
 from pathlib import Path
 
 import webview
+
+import desktop_background as background
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 ICON = PROJECT_ROOT / "static" / "cortana.ico"
@@ -187,7 +191,7 @@ class WindowControls:
         return self._fullscreen
 
 
-def create_window(base_url, title):
+def create_window(base_url, title, hidden=False):
     settings = load_settings()
     controls = WindowControls(settings.get("fullscreen", False))
 
@@ -205,6 +209,7 @@ def create_window(base_url, title):
         fullscreen=controls.is_fullscreen(),
         background_color="#050b13",
         text_select=True,
+        hidden=hidden,
         **place,
     )
     controls._window = window
@@ -293,6 +298,10 @@ def become_the_only_instance(title):
         become_the_only_instance.lock = lock  # held until this app exits
         return True
 
+    # She's running (maybe hidden by the clock): ask her to show herself.
+    if background.ask_running_cortana_to_show():
+        return False
+
     window = find_open_window(title)
     if window:
         user32 = ctypes.windll.user32
@@ -309,7 +318,121 @@ def become_the_only_instance(title):
     return True
 
 
+def bring_to_front(hwnd_value):
+    """Puts her window in front and gives it the keyboard. Windows doesn't
+    let a program in the background take focus on its own, so for a moment
+    this joins the input of the window that has it, which may hand it over."""
+    user32 = ctypes.windll.user32
+    user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    hwnd = ctypes.c_void_p(hwnd_value)
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    if user32.SetForegroundWindow(hwnd) and user32.GetForegroundWindow() == hwnd_value:
+        return
+
+    front_thread = user32.GetWindowThreadProcessId(ctypes.c_void_p(user32.GetForegroundWindow()), None)
+    own_thread = ctypes.windll.kernel32.GetCurrentThreadId()
+    joined = front_thread and front_thread != own_thread and user32.AttachThreadInput(own_thread, front_thread, True)
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        if joined:
+            user32.AttachThreadInput(own_thread, front_thread, False)
+
+
+class Background:
+    """Icon by the clock, the shortcut, and closing to the icon instead of
+    quitting (see desktop_background.py)."""
+
+    def __init__(self, window):
+        self.window = window
+        self.tray = None
+        self.hwnd = None
+        self.signal = None
+        self.shortcut = None
+        self.quitting = False
+
+    def setup(self):
+        """Runs once the window exists (webview.start calls it)."""
+        if not self.window.events.before_show.wait(60):
+            return
+        from System import Func, Type  # pyright: ignore  (.NET, loaded by pywebview)
+
+        self.shortcut = background.listen_for_shortcut(lambda: self.show(listen=True))
+        if not self.shortcut:
+            print("Other programs use all of Cortana's shortcuts; the shortcut is off.")
+
+        def create():
+            self.hwnd = self.window.native.Handle.ToInt64()
+            self.tray = background.add_tray_icon(
+                ICON,
+                f"Cortana - {self.shortcut} to talk" if self.shortcut else "Cortana",
+                self.shortcut,
+                on_open=self.show, on_quit=self.quit,
+                autostart_on=background.autostart_is_on(),
+                on_autostart=self.set_autostart,
+            )
+            # Windows shutting down or signing out: really close.
+            from Microsoft.Win32 import SystemEvents  # pyright: ignore
+            SystemEvents.SessionEnding += lambda sender, args: setattr(self, "quitting", True)
+            return None
+
+        try:
+            self.window.native.Invoke(Func[Type](create))
+        except Exception as error:
+            print(f"No icon by the clock ({error}); closing the window quits.")
+            return
+
+        self.signal = background.ShowSignal(self.show)
+
+    def on_closing(self):
+        """Closing the window hides it by the clock (Quit is in the icon's menu)."""
+        if self.quitting or self.tray is None:
+            return None
+        threading.Thread(target=self.window.hide, daemon=True).start()
+
+        settings = load_settings()
+        if not settings.get("tray_tip_shown"):
+            save_settings({**settings, "tray_tip_shown": True})
+            from System.Windows.Forms import ToolTipIcon  # pyright: ignore
+            self.tray.ShowBalloonTip(
+                6000, "Cortana is still here",
+                (f"She's by the clock. Press {self.shortcut} to talk to her; "
+                 if self.shortcut else "She's by the clock; ")
+                + "right-click her icon to quit.",
+                ToolTipIcon.Info,
+            )
+        return False  # don't close
+
+    def show(self, listen=False):
+        """Brings her window to the front; with listen, she starts listening."""
+        self.window.show()
+        if self.hwnd:
+            bring_to_front(self.hwnd)
+        if listen:
+            self.window.evaluate_js("window.cortanaSummoned && window.cortanaSummoned()")
+
+    def set_autostart(self, on):
+        try:
+            background.set_autostart(on, PROJECT_ROOT / "desktop.py")
+            print(f"Start with Windows: {'on' if on else 'off'}")
+        except OSError as error:
+            print(f"Couldn't change Start with Windows: {error}")
+
+    def quit(self):
+        self.quitting = True
+        if self.signal:
+            self.signal.close()
+        if self.tray:
+            self.tray.Visible = False
+            self.tray.Dispose()
+        threading.Thread(target=self.window.destroy, daemon=True).start()
+
+
 def main():
+    start_hidden = background.BACKGROUND_FLAG in sys.argv[1:]
+
     if sys.platform == "win32":
         if not become_the_only_instance(WINDOW_TITLE):
             return
@@ -328,10 +451,14 @@ def main():
         start_server(app_module)
 
     base_url = f"http://127.0.0.1:{app_module.PORT}"
-    create_window(base_url, WINDOW_TITLE)
+    window = create_window(base_url, WINDOW_TITLE, hidden=start_hidden)
+
+    extras = Background(window)
+    window.events.closing += extras.on_closing
 
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     webview.start(
+        extras.setup if sys.platform == "win32" else None,
         gui="edgechromium",
         private_mode=False,
         storage_path=str(STORAGE_DIR),
