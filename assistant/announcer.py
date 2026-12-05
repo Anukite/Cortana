@@ -13,23 +13,26 @@ import threading
 RATE = 24000
 
 
-def announcement_text(fired):
-    """What she says for reminders that just went off."""
+def announcement_text(fired, title=""):
+    """What she says for reminders that just went off. title: how she
+    addresses the user ("sir"), or empty."""
     def sentence(text):
         text = text.strip()
         return text if text[-1:] in ".!?" else text + "."
 
     on_time = [r["text"] for r in fired if not r["missed"]]
     missed = [r["text"] for r in fired if r["missed"]]
+    to = f", {title}" if title else ""
+    away = f"{title.capitalize()}, while I was away" if title else "While I was away"
     parts = []
     if len(on_time) == 1:
-        parts.append("Reminder: " + sentence(on_time[0]))
+        parts.append(f"Reminder{to}: " + sentence(on_time[0]))
     elif on_time:
-        parts.append("Reminders: " + " ".join(sentence(t) for t in on_time))
+        parts.append(f"Reminders{to}: " + " ".join(sentence(t) for t in on_time))
     if len(missed) == 1:
-        parts.append("While I was away, you had a reminder: " + sentence(missed[0]))
+        parts.append(f"{away}, you had a reminder: " + sentence(missed[0]))
     elif missed:
-        parts.append(f"While I was away, you had {len(missed)} reminders: "
+        parts.append(f"{away}, you had {len(missed)} reminders: "
                      + " ".join(sentence(t) for t in missed))
     return "\n".join(parts)
 
@@ -64,8 +67,9 @@ def play_on_windows(wav_bytes):
 
 class Announcer:
 
-    def __init__(self, local_voice, play=None):
+    def __init__(self, local_voice, play=None, title=""):
         self.local_voice = local_voice
+        self.title = title  # how she addresses the user
         self.play = play or (play_on_windows if sys.platform == "win32" else None)
         self.lock = threading.Lock()  # one announcement at a time
 
@@ -80,7 +84,7 @@ class Announcer:
             audio = chime()
             if self.local_voice.available():
                 try:
-                    audio += b"".join(self.local_voice.speak_stream(announcement_text(fired), "Heart"))
+                    audio += b"".join(self.local_voice.speak_stream(announcement_text(fired, self.title), "Heart"))
                 except Exception as error:
                     print(f"Couldn't say the reminder: {error}", file=sys.stderr)
             try:

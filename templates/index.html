@@ -805,6 +805,7 @@
 
   <body
     data-assistant-name="{{ assistant_name }}"
+    data-user-title="{{ user_title }}"
     data-speech-voices="{{ speech_voices }}"
     data-local-voices="{{ local_voices }}"
   >
@@ -3762,7 +3763,11 @@
 
           // The server already said it (Heart); otherwise read it here, once.
           if (!reminder.spoken && !remindersRead.has(reminder.id)) {
-            speakSentence((reminder.missed ? "While I was away, you had a reminder: " : "Reminder: ") + reminder.text);
+            const title = document.body.dataset.userTitle || "";
+            const away = title
+              ? title[0].toUpperCase() + title.slice(1) + ", while I was away, you had a reminder: "
+              : "While I was away, you had a reminder: ";
+            speakSentence((reminder.missed ? away : "Reminder" + (title ? ", " + title : "") + ": ") + reminder.text);
           }
           markReminderRead(reminder.id);
         });

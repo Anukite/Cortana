@@ -159,6 +159,13 @@ check("missed ones say so", announcement_text([{"text": "Call the bank", "missed
       == "While I was away, you had a reminder: Call the bank.")
 check("several at once", announcement_text([{"text": "A", "missed": False}, {"text": "B!", "missed": False}])
       == "Reminders: A. B!")
+check("she addresses the user", announcement_text(one, "sir") == "Reminder, sir: Check the oven.")
+check("also for missed ones", announcement_text([{"text": "Call the bank", "missed": True}], "sir")
+      == "Sir, while I was away, you had a reminder: Call the bank.")
+check("the app uses the chosen title", app_module.announcer.title == core_module.USER_TITLE == "Chief")
+check("her instructions say how to address the user", 'Address the user as "Chief"' in core_module.PERSONALITY)
+check("the page gets it for reminders it reads itself",
+      'data-user-title="Chief"' in client.get("/", base_url=BASE).get_data(as_text=True))
 
 
 class FakeVoice:

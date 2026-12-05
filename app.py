@@ -7,6 +7,7 @@ from flask import Flask, Response, render_template, request, jsonify
 
 from assistant.core import (
     AssistantCore, ASSISTANT_NAME, SPEECH_SAMPLE_RATE, SPEECH_VOICES, SpeechLimitReached,
+    USER_TITLE,
 )
 from assistant.files import MAX_ATTACHED_FILES, UPLOADS_FOLDER
 from assistant.local_voice import LocalVoice, LOCAL_VOICES, LOCAL_VOICE_STYLES, LOCAL_SAMPLE_RATE
@@ -24,7 +25,7 @@ app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
 
 core = AssistantCore()
 local_voice = LocalVoice()   # Kokoro on this PC (setup_local_voice.ps1)
-announcer = Announcer(local_voice)
+announcer = Announcer(local_voice, title=USER_TITLE)
 activity = ActivityLog()
 
 activity.add("SYSTEM", f"{ASSISTANT_NAME} interface initialized")
@@ -94,6 +95,7 @@ def home():
     return render_template(
         "index.html",
         assistant_name=ASSISTANT_NAME,
+        user_title=USER_TITLE,
         speech_voices=speech_voices,
         local_voices=local_voices,
         # Opened by the desktop app (desktop.py): a few app-only styles.
