@@ -23,6 +23,7 @@ from assistant.files import (
     FileArea, WRITE_MODES, MAX_WRITE_CHARS, default_files_dir
 )
 from assistant.reminders import MAX_TEXT, ReminderError, parse_when
+from assistant.media import KINDS, MAX_RESULTS, MediaError, MediaLibrary
 
 
 # -------------------------
@@ -174,6 +175,7 @@ def register_builtin_tools(registry, core):
 
     register_file_tools(registry, core)
     register_reminder_tools(registry, core.reminders)
+    register_media_tools(registry, core)
 
 
 def register_file_tools(registry, core):
@@ -396,4 +398,70 @@ def register_reminder_tools(registry, reminders):
             "reminder_id": Param("integer", "The reminder's id.", minimum=1),
         },
         summarize=lambda args: f"Cancel reminder #{args.get('reminder_id')}",
+    ))
+
+
+# -------------------------
+# PHOTOS AND VIDEOS (Pexels, Pixabay)
+# -------------------------
+
+def register_media_tools(registry, core):
+
+    library = MediaLibrary(core.files.root)
+    core.media = library
+
+    def search_media(query, kind="photo", count=6):
+        try:
+            return library.search(query, kind=kind, count=count)
+        except MediaError as error:
+            raise ToolInputError(str(error)) from None
+
+    def download_media(media_id):
+        try:
+            return library.download(media_id)
+        except MediaError as error:
+            return {"error": str(error)}
+
+    def precheck_download(media_id):
+        try:
+            library.check_ready(media_id)
+        except MediaError as error:
+            raise ToolInputError(str(error)) from None
+
+    registry.register(Tool(
+        name="search_media",
+        description=(
+            "Search free stock photos or videos on Pixabay, Unsplash and Pexels "
+            "(free to use, no watermarks; Unsplash has photos only). Small previews are shown to the user "
+            "below your reply automatically, numbered like the results. "
+            "Use it when the user wants a picture, wallpaper, background, "
+            "photo or video clip of something."
+        ),
+        function=search_media,
+        risk="read",
+        params={
+            "query": Param("string", "What to look for, in English, e.g. 'mountain lake sunrise'.", max_length=100),
+            "kind": Param("string", "'photo' (default) or 'video'.", required=False, choices=KINDS),
+            "count": Param("integer", f"How many results (1-{MAX_RESULTS}, default 6).",
+                           required=False, minimum=1, maximum=MAX_RESULTS),
+        },
+        summarize=lambda args: f"Search {args.get('kind', 'photo')}s of \"{args.get('query', '')}\"",
+    ))
+
+    registry.register(Tool(
+        name="download_media",
+        description=(
+            "Download one photo or video the user picked from search_media "
+            "results into the downloads folder of their files folder. Only "
+            "media_ids from search_media work; it only downloads from "
+            "Pexels', Pixabay's and Unsplash's own servers, and only JPG, PNG, WebP or "
+            "MP4 files. Needs the user's approval."
+        ),
+        function=download_media,
+        risk="write",
+        params={
+            "media_id": Param("string", "The media_id from search_media, e.g. 'pixabay-photo-12345'.", max_length=40),
+        },
+        summarize=lambda args: f"Download {args.get('media_id', '')} into your downloads folder",
+        precheck=precheck_download,
     ))

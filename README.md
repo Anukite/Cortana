@@ -67,6 +67,9 @@ connects to it.
 | `GEMINI_MODEL`          | yes      | Model ID used for chat and memory extraction                  |
 | `GEMINI_FALLBACK_MODEL` | no       | Model tried when the primary one is overloaded or unavailable |
 | `TAVILY_API_KEY`        | no       | Web search via Tavily (free plan at tavily.com)               |
+| `PEXELS_API_KEY`        | no       | Photo/video search on Pexels (free key at pexels.com/api)     |
+| `PIXABAY_API_KEY`       | no       | Photo/video search on Pixabay (free key at pixabay.com/api/docs) |
+| `UNSPLASH_ACCESS_KEY`   | no       | Photo search on Unsplash (free "Access Key" at unsplash.com/developers) |
 | `ASSISTANT_FILES_DIR`   | no       | The one folder the assistant can use (default `Documents\Cortana`) |
 | `GEMINI_SPEECH_MODEL`   | no       | Model for Gemini voices (default `gemini-3.8-flash-tts`)      |
 
@@ -142,6 +145,23 @@ available to you, replace it with one listed in Google AI Studio.
   saved in the database, so they survive a restart; one that came due while
   she was off is announced as missed when she starts. She's told the
   current date and time so she can work out "tomorrow".
+- **Photos & videos:** she can't create images (Gemini image generation
+  needs a paid plan), but she can find them: "find me a photo of a
+  mountain lake" searches **Pixabay**, **Unsplash** (photos only) and
+  **Pexels** (free to use, no watermarks; safe search on; paid Unsplash+
+  photos are left out) and shows numbered thumbnails under her
+  reply; a click opens the item on the site. Say "download number 3" and,
+  after you approve, it's saved to `downloads\` in her files folder, with
+  the photographer credited in `downloads\CREDITS.md`. Downloads come only
+  from the sites' own servers (also after redirects), only as JPG, PNG,
+  WebP or MP4 checked by the file's real content (a program renamed to
+  `.jpg` is refused), with size limits (40 MB photos, 300 MB videos).
+  Saved files get Windows' "from the internet" mark like browser downloads,
+  and she warns you if Defender's real-time protection is off. Needs at least one
+  free key in `.env`: `PIXABAY_API_KEY`, `UNSPLASH_ACCESS_KEY` or
+  `PEXELS_API_KEY`. No other sites,
+  downloaders or browser extensions are used, and watermarks are never
+  removed.
 - **Approvals:** read-only tools run immediately. Tools that change or send
   something (risk level `write` or `external`) show an approval card in chat
   and on the **Actions** page, and run only after you approve. Requests expire

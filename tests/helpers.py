@@ -19,6 +19,9 @@ sys.path.insert(0, str(PROJECT_ROOT))
 # Set before the app loads .env; load_dotenv never overrides these.
 os.environ["GEMINI_API_KEY"] = ""
 os.environ["TAVILY_API_KEY"] = ""
+os.environ["PEXELS_API_KEY"] = ""
+os.environ["PIXABAY_API_KEY"] = ""
+os.environ["UNSPLASH_ACCESS_KEY"] = ""
 # The real local voice (Kokoro) is never started; tests use a fake one.
 os.environ["LOCAL_VOICE"] = "off"
 

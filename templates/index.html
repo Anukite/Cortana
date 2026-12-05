@@ -148,6 +148,141 @@
         font-size: 13px;
       }
 
+      /* DOWNLOADED PHOTOS + VIDEOS */
+
+      .gallery-section {
+        margin: 30px 0 10px;
+        padding: 18px;
+        background: rgba(10, 30, 45, 0.65);
+        border: 1px solid #28516a;
+        border-radius: 8px;
+      }
+
+      .gallery-tools {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .gallery-tools select {
+        background: #101e2b;
+        color: #d9f5ff;
+        border: 1px solid #28516a;
+        border-radius: 5px;
+        padding: 6px 8px;
+        font: inherit;
+      }
+
+      .gallery-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+        gap: 10px;
+      }
+
+      .gallery-grid .memory-empty {
+        grid-column: 1 / -1;
+      }
+
+      .gallery-item {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        padding: 0;
+        border: 1px solid #28516a;
+        border-radius: 8px;
+        overflow: hidden;
+        background: #081822;
+        color: #8ba9b9;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .gallery-item:hover,
+      .gallery-item:focus-visible {
+        border-color: #55c9ed;
+        outline: none;
+      }
+
+      .gallery-item img,
+      .gallery-item video {
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        object-fit: cover;
+        display: block;
+        background: #050f16;
+        pointer-events: none;
+      }
+
+      .gallery-item .play-mark {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        padding: 2px 7px;
+        border-radius: 10px;
+        background: rgba(5, 15, 22, 0.8);
+        color: #d9f5ff;
+        font-size: 11px;
+      }
+
+      .gallery-item span.caption {
+        padding: 5px 8px;
+        font-size: 11px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .media-viewer {
+        width: min(1100px, 94vw);
+        max-height: 92vh;
+        padding: 0;
+        border: 1px solid #39718a;
+        border-radius: 10px;
+        background: #050f16;
+        color: #d9f5ff;
+        overflow: hidden;
+      }
+
+      .media-viewer::backdrop {
+        background: rgba(2, 8, 12, 0.82);
+      }
+
+      .media-viewer-stage {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #000;
+      }
+
+      .media-viewer-stage img,
+      .media-viewer-stage video {
+        max-width: 100%;
+        max-height: calc(92vh - 60px);
+        display: block;
+      }
+
+      .media-viewer-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+      }
+
+      .media-viewer-caption {
+        flex: 1;
+        min-width: 0;
+        font-size: 13px;
+        color: #8ba9b9;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .media-viewer-caption a {
+        color: #75cce9;
+      }
+
       /* MEMORY APPROVAL CENTER */
 
       .suggestion-section {
@@ -364,6 +499,45 @@
 
       .message-sources a:hover {
         background: #12364a;
+      }
+
+      /* PHOTO AND VIDEO RESULTS UNDER A REPLY */
+
+      .media-results {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .media-card {
+        display: flex;
+        flex-direction: column;
+        border: 1px solid #28516a;
+        border-radius: 8px;
+        overflow: hidden;
+        color: #8ba9b9;
+        text-decoration: none;
+        background: rgba(8, 24, 34, 0.6);
+      }
+
+      .media-card:hover {
+        border-color: #55c9ed;
+      }
+
+      .media-card img {
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        object-fit: cover;
+        display: block;
+      }
+
+      .media-card span {
+        padding: 4px 6px;
+        font-size: 11px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       /* ACTION LOG */
@@ -1169,7 +1343,41 @@
           <div class="memory-list" id="memory-list">
             <div class="memory-empty">Loading memories...</div>
           </div>
+
+          <!-- DOWNLOADED PHOTOS + VIDEOS -->
+          <section class="gallery-section" id="gallery-section">
+            <div class="suggestion-header">
+              <div>
+                <h3>Downloaded Photos &amp; Videos</h3>
+                <div class="memory-subtitle" id="gallery-folder">
+                  Everything {{ assistant_name }} has downloaded for you.
+                </div>
+              </div>
+              <div class="gallery-tools">
+                <select id="gallery-filter" aria-label="Show photos or videos">
+                  <option value="">All</option>
+                  <option value="photo">Photos</option>
+                  <option value="video">Videos</option>
+                </select>
+                <span class="suggestion-count" id="gallery-count">0 ITEMS</span>
+              </div>
+            </div>
+
+            <div class="gallery-grid" id="gallery-grid">
+              <div class="memory-empty">Loading...</div>
+            </div>
+          </section>
         </section>
+
+        <dialog class="media-viewer" id="media-viewer" aria-label="Photo or video">
+          <div class="media-viewer-stage" id="media-viewer-stage"></div>
+          <div class="media-viewer-bar">
+            <button type="button" class="memory-button" id="media-prev" aria-label="Previous">‹</button>
+            <div class="media-viewer-caption" id="media-viewer-caption"></div>
+            <button type="button" class="memory-button" id="media-next" aria-label="Next">›</button>
+            <button type="button" class="memory-button" id="media-close" aria-label="Close">✕</button>
+          </div>
+        </dialog>
 
         <!-- ACTIONS: APPROVALS + LOG -->
         <section class="memory-view panel" id="actions-view">
@@ -1344,6 +1552,60 @@
         });
 
         messageBox.append(box);
+      }
+
+      /* PHOTO AND VIDEO RESULTS
+         Thumbnails from search_media. Only https images from Pexels,
+         Pixabay and Unsplash are shown; a click opens the item's page on that site. */
+      const MEDIA_IMAGE_HOSTS = ["images.pexels.com", "cdn.pixabay.com", "pixabay.com", "images.unsplash.com"];
+      const MEDIA_PAGE_HOSTS = ["www.pexels.com", "pexels.com", "pixabay.com", "unsplash.com"];
+
+      function safeMediaUrl(value, hosts) {
+        try {
+          const url = new URL(value);
+          return url.protocol === "https:" && hosts.includes(url.hostname) ? url.href : "";
+        } catch (e) {
+          return "";
+        }
+      }
+
+      function addMediaResults(messageBox, actions) {
+        const items = [];
+        (actions || [])
+          .filter((a) => a.tool === "search_media" && a.status === "completed")
+          .forEach((a) => items.push(...((a.result && a.result.results) || [])));
+        if (!messageBox || !items.length) return;
+
+        const grid = document.createElement("div");
+        grid.className = "media-results";
+
+        items.forEach((item) => {
+          const preview = safeMediaUrl(item.preview, MEDIA_IMAGE_HOSTS);
+          if (!preview) return;
+          const page = safeMediaUrl(item.page, MEDIA_PAGE_HOSTS);
+          const card = document.createElement(page ? "a" : "div");
+          card.className = "media-card";
+          if (page) {
+            card.href = page;
+            card.target = "_blank";
+            card.rel = "noopener noreferrer";
+          }
+
+          const image = document.createElement("img");
+          image.src = preview;
+          image.alt = item.description || "";
+          image.loading = "lazy";
+          image.referrerPolicy = "no-referrer";
+          card.append(image);
+
+          const caption = document.createElement("span");
+          const by = item.author ? ` · ${item.author}` : "";
+          caption.textContent = `${item.number}. ${item.kind === "video" ? "▶ " : ""}${item.site}${by}`;
+          card.append(caption);
+          grid.append(card);
+        });
+
+        if (grid.children.length) messageBox.append(grid);
       }
 
       /* CHAT EXPANSION */
@@ -2695,6 +2957,7 @@
           flushSpeech();
 
           addSources(replyBox, d.actions);
+          addMediaResults(replyBox, d.actions);
 
           if (d.activity) renderActivity(d.activity);
 
@@ -2861,6 +3124,7 @@
           if (currentView !== "MEMORY") switchView("MEMORY");
           loadMemories();
           loadSuggestions();
+          loadGallery();
           return;
         }
 
@@ -3044,6 +3308,147 @@
       function setMemoryStatus(message) {
         $("memory-status").textContent = message;
       }
+
+      /* DOWNLOADED PHOTOS + VIDEOS
+         Files come from /api/media/downloads (only photos and videos in
+         the downloads folder). Click one to see it large; ← / → step
+         through, Esc closes. */
+      let galleryItems = [];
+      let galleryShown = [];
+      let galleryIndex = 0;
+
+      function galleryUrl(item) {
+        return "/api/media/downloads/" + encodeURIComponent(item.name);
+      }
+
+      function galleryCredit(item) {
+        if (!item.author) return item.name;
+        return `${item.kind === "video" ? "Video" : "Photo"} by ${item.author} on ${item.site}`;
+      }
+
+      async function loadGallery() {
+        try {
+          const response = await fetch("/api/media/downloads");
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Could not load downloads.");
+          galleryItems = data.items || [];
+          if (data.folder) $("gallery-folder").textContent = "Saved in " + data.folder;
+          renderGallery();
+        } catch (error) {
+          $("gallery-grid").innerHTML =
+            '<div class="memory-empty">Could not load the downloads.</div>';
+        }
+      }
+
+      function renderGallery() {
+        const kind = $("gallery-filter").value;
+        galleryShown = galleryItems.filter((item) => !kind || item.kind === kind);
+        const grid = $("gallery-grid");
+        grid.innerHTML = "";
+        $("gallery-count").textContent =
+          galleryShown.length + (galleryShown.length === 1 ? " ITEM" : " ITEMS");
+
+        if (!galleryShown.length) {
+          const empty = document.createElement("div");
+          empty.className = "memory-empty";
+          empty.textContent = galleryItems.length
+            ? "Nothing of that kind yet."
+            : "Nothing downloaded yet. Ask " + ASSISTANT_NAME + " to find a photo or video, then to download one.";
+          grid.append(empty);
+          return;
+        }
+
+        galleryShown.forEach((item, index) => {
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = "gallery-item";
+          card.title = galleryCredit(item);
+
+          if (item.kind === "video") {
+            const video = document.createElement("video");
+            video.src = galleryUrl(item) + "#t=0.5"; // a frame as the thumbnail
+            video.preload = "metadata";
+            video.muted = true;
+            card.append(video);
+            const mark = document.createElement("span");
+            mark.className = "play-mark";
+            mark.textContent = "▶ VIDEO";
+            card.append(mark);
+          } else {
+            const image = document.createElement("img");
+            image.src = galleryUrl(item);
+            image.alt = card.title;
+            image.loading = "lazy";
+            card.append(image);
+          }
+
+          const caption = document.createElement("span");
+          caption.className = "caption";
+          caption.textContent = `${galleryCredit(item)} · ${item.saved}`;
+          card.append(caption);
+
+          card.addEventListener("click", () => openViewer(index));
+          grid.append(card);
+        });
+      }
+
+      function openViewer(index) {
+        if (!galleryShown.length) return;
+        galleryIndex = (index + galleryShown.length) % galleryShown.length;
+        const item = galleryShown[galleryIndex];
+        const stage = $("media-viewer-stage");
+        stage.innerHTML = "";
+
+        let media;
+        if (item.kind === "video") {
+          media = document.createElement("video");
+          media.controls = true;
+          media.autoplay = true;
+        } else {
+          media = document.createElement("img");
+          media.alt = galleryCredit(item);
+        }
+        media.src = galleryUrl(item);
+        stage.append(media);
+
+        const caption = $("media-viewer-caption");
+        caption.textContent = `${galleryIndex + 1} / ${galleryShown.length} · ${galleryCredit(item)} · ${item.size_kb} KB `;
+        let page = "";
+        try {
+          const url = new URL(item.page || "");
+          if (url.protocol === "https:") page = url.href;
+        } catch (e) {}
+        if (page) {
+          const link = document.createElement("a");
+          link.href = page;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = "· original page";
+          caption.append(link);
+        }
+
+        const viewer = $("media-viewer");
+        if (!viewer.open) viewer.showModal();
+      }
+
+      function closeViewer() {
+        $("media-viewer-stage").innerHTML = ""; // stops a playing video
+        if ($("media-viewer").open) $("media-viewer").close();
+      }
+
+      $("gallery-filter").addEventListener("change", renderGallery);
+      $("media-prev").addEventListener("click", () => openViewer(galleryIndex - 1));
+      $("media-next").addEventListener("click", () => openViewer(galleryIndex + 1));
+      $("media-close").addEventListener("click", closeViewer);
+      $("media-viewer").addEventListener("close", () => ($("media-viewer-stage").innerHTML = ""));
+      $("media-viewer").addEventListener("click", (event) => {
+        if (event.target === $("media-viewer")) closeViewer(); // click outside
+      });
+      $("media-viewer").addEventListener("keydown", (event) => {
+        if (event.target.tagName === "VIDEO") return; // arrows seek the video
+        if (event.key === "ArrowLeft") openViewer(galleryIndex - 1);
+        if (event.key === "ArrowRight") openViewer(galleryIndex + 1);
+      });
 
       async function loadMemories() {
         const category = $("memory-filter").value;

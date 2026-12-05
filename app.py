@@ -3,7 +3,7 @@ import json
 import threading
 import time
 
-from flask import Flask, Response, render_template, request, jsonify
+from flask import Flask, Response, render_template, request, jsonify, send_file
 
 from assistant.core import (
     AssistantCore, ASSISTANT_NAME, SPEECH_SAMPLE_RATE, SPEECH_VOICES, SpeechLimitReached,
@@ -789,6 +789,36 @@ def reject_memory_suggestion(suggestion_id):
         return jsonify({
             "error": "Could not reject memory suggestion."
         }), 500
+
+
+# -------------------------
+# DOWNLOADED PHOTOS + VIDEOS (gallery in the Memory tab)
+# -------------------------
+
+@app.get("/api/media/downloads")
+def list_downloads():
+    return jsonify({
+        "items": core.media.downloaded(),
+        "folder": str(core.media.downloads_folder()),
+    })
+
+
+@app.get("/api/media/downloads/<name>")
+def show_download(name):
+    # Only photos/videos directly inside the downloads folder; send_file
+    # handles range requests, so videos can be scrubbed.
+    path = core.media.downloaded_path(name)
+    if path is None:
+        return jsonify({"error": "Not found."}), 404
+    response = send_file(path, mimetype=DOWNLOAD_TYPES[path.suffix.lower()], conditional=True)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+DOWNLOAD_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+                  ".webp": "image/webp", ".mp4": "video/mp4"}
 
 
 # -------------------------
