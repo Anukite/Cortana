@@ -24,7 +24,13 @@ approval center, and a few read-only tools. AI replies require a Gemini API key.
 ### Desktop app
 
 Double-click `run_desktop.bat` to open Cortana in a window of her own
-instead of a browser tab (own taskbar icon, no address bar). It starts the
+instead of a browser tab (own taskbar icon, no address bar).
+
+To start her from the Desktop or Start menu, right-click
+`create_shortcuts.ps1` → **Run with PowerShell** once. It creates "Cortana"
+shortcuts with her icon. To keep her on the taskbar, right-click Cortana in
+Start → **Pin to taskbar** (Windows only lets you do that yourself). Run it
+again if you move the project folder. It starts the
 local server itself and stops it when you close the window; if
 `run_windows.bat` is already running, it just connects to it.
 
@@ -125,6 +131,7 @@ available to you, replace it with one listed in Google AI Studio.
 
 - `app.py` — local web server, chat, status and memory endpoints
 - `desktop.py` — the desktop app window (`run_desktop.bat`)
+- `create_shortcuts.ps1` — Desktop and Start menu shortcuts for the app
 - `assistant/core.py` — Gemini coordination, chat loop, memory extraction;
   `ASSISTANT_NAME` here sets the assistant's name everywhere
 - `assistant/toolkit.py` — tool registry: schemas, validation, risk levels

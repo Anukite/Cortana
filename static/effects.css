@@ -612,6 +612,19 @@ body.chat-collapsing::before {
   }
 }
 
+/* 10. DESKTOP APP: no page scrollbar (the wheel and keys still scroll);
+   the lists inside get a slim scrollbar that fits the HUD. The website
+   keeps the normal one. */
+
+html.desktop-app {
+  scrollbar-width: none;
+}
+
+html.desktop-app body * {
+  scrollbar-width: thin;
+  scrollbar-color: #1f5a76 transparent;
+}
+
 /* NO MOTION when the system asks for less of it. */
 @media (prefers-reduced-motion: reduce) {
   .hud-backdrop,

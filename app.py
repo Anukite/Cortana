@@ -83,6 +83,8 @@ def home():
         "index.html",
         assistant_name=ASSISTANT_NAME,
         speech_voices=speech_voices,
+        # Opened by the desktop app (desktop.py): a few app-only styles.
+        desktop_app=request.args.get("app") == "desktop",
     )
 
 

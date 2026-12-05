@@ -103,7 +103,7 @@ def allow_microphone_for(window, base_url):
 def create_window(base_url, title):
     window = webview.create_window(
         title,
-        base_url,
+        base_url + "/?app=desktop",   # the page adds app-only styles
         width=1440,
         height=900,
         min_size=(900, 600),
@@ -150,22 +150,87 @@ def log_to_file():
     sys.stderr = _Tee(log, sys.stderr)
 
 
-def main():
-    log_to_file()
+WINDOW_TITLE = "Cortana"
+INSTANCE_LOCK = "Local\\Cortana.Assistant.Desktop.Instance"
+WAIT_FOR_CLOSING_SECONDS = 15
 
-    # Its own taskbar icon and group, instead of Python's.
+
+def find_open_window(title):
+    """The handle of a visible top-level window with exactly this title."""
+    user32 = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def check(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            length = user32.GetWindowTextLengthW(hwnd)
+            buffer = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buffer, length + 1)
+            if buffer.value == title:
+                found.append(hwnd)
+                return False
+        return True
+
+    user32.EnumWindows(check, None)
+    return found[0] if found else None
+
+
+def become_the_only_instance(title):
+    """
+    One Cortana at a time. Returns True if this one should go on.
+
+    - She's already open: bring her window to the front, return False.
+    - The previous one is still closing: wait until it's fully gone (its
+      server too), so this one never connects to a server about to stop.
+    """
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lock = kernel32.CreateMutexW(None, False, INSTANCE_LOCK)
+    if not lock:
+        return True  # can't tell; just start
+
+    WAIT_OBJECT_0, WAIT_ABANDONED = 0x0, 0x80
+    if kernel32.WaitForSingleObject(lock, 0) in (WAIT_OBJECT_0, WAIT_ABANDONED):
+        become_the_only_instance.lock = lock  # held until this app exits
+        return True
+
+    window = find_open_window(title)
+    if window:
+        user32 = ctypes.windll.user32
+        SW_RESTORE = 9
+        if user32.IsIconic(window):
+            user32.ShowWindow(window, SW_RESTORE)
+        user32.SetForegroundWindow(window)
+        return False
+
+    # No window, but the lock is still held: it's closing. Wait for it.
+    result = kernel32.WaitForSingleObject(lock, WAIT_FOR_CLOSING_SECONDS * 1000)
+    if result in (WAIT_OBJECT_0, WAIT_ABANDONED):
+        become_the_only_instance.lock = lock
+    return True
+
+
+def main():
     if sys.platform == "win32":
+        if not become_the_only_instance(WINDOW_TITLE):
+            return
+
+        # Its own taskbar icon and group, instead of Python's.
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+
+    log_to_file()
 
     import app as app_module
 
     if server_is_up(app_module.PORT):
+        # e.g. run_windows.bat is running: use that server.
         print("Server already running; opening the window.")
     else:
         start_server(app_module)
 
     base_url = f"http://127.0.0.1:{app_module.PORT}"
-    create_window(base_url, app_module.ASSISTANT_NAME)
+    create_window(base_url, WINDOW_TITLE)
 
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     webview.start(
@@ -174,6 +239,12 @@ def main():
         storage_path=str(STORAGE_DIR),
         icon=str(ICON) if ICON.is_file() else None,
     )
+
+    # Window closed: stop right away, so the server doesn't linger for a
+    # newly opened Cortana to connect to.
+    print("Window closed; stopping.")
+    sys.stdout.flush()
+    os._exit(0)
 
 
 if __name__ == "__main__":

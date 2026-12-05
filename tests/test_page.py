@@ -18,6 +18,10 @@ html = response.get_data(as_text=True)
 check("page loads", response.status_code == 200)
 check("page uses the assistant name", f"<title>{core_module.ASSISTANT_NAME} |" in html)
 check("no leftover template tags", "{{" not in html and "{%" not in html)
+
+app_html = client.get("/?app=desktop", base_url="http://127.0.0.1:5000").get_data(as_text=True)
+check("the website keeps its normal scrollbar", 'class="desktop-app"' not in html)
+check("the desktop app gets its app-only styles", '<html lang="en" class="desktop-app">' in app_html)
 check("effects are loaded", "effects.css" in html and "effects.js" in html)
 
 # A syntax error anywhere in the page script stops the whole interface
