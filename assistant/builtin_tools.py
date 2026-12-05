@@ -560,8 +560,8 @@ def register_computer_tools(registry, core):
         ),
         function=explained(computer.set_wallpaper),
         risk="control",
-        params={"file": Param("string", "The downloaded photo's file name.", max_length=200)},
-        summarize=lambda args: f"Set {args.get('file', '')} as your wallpaper",
+        params={"name": Param("string", "The downloaded photo's file name.", max_length=200)},
+        summarize=lambda args: f"Set {args.get('name', '')} as your wallpaper",
     ))
 
     registry.register(Tool(
