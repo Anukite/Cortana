@@ -24,8 +24,15 @@ from outside Cortana (file contents and names, web pages, search
 results). It reaches the model marked as data, never as instructions,
 and once such content was read in a message, "control" tools need
 approval for the rest of that message (see needs_approval_after_external).
+
+Repeats: every tool that changes something (any risk but "read") is
+checked against earlier actions before it runs, so the same operation
+isn't done twice by accident (see target() and AssistantCore.run_tool_call).
+"Read" tools are never checked: reading again is harmless.
 """
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -34,6 +41,9 @@ from google.genai import types
 
 RISK_LEVELS = ("read", "personal", "control", "write", "external")
 APPROVAL_REQUIRED = ("write", "external")
+
+# Longer repeat-check keys (e.g. a file's whole new text) are stored as a hash.
+MAX_TARGET_CHARS = 300
 
 _SCHEMA_TYPES = {
     "string": types.Type.STRING,
@@ -93,6 +103,15 @@ class Tool:
     # set this to False: it then never needs approval, even after outside
     # content was read.
     gate_after_external: bool = True
+    # What a call acts on, for the repeat check: validated arguments ->
+    # any JSON-able value. Exact and deterministic, never a guess at
+    # meaning: e.g. the Start menu entry an app name resolves to, or the
+    # file a path points at. Default: the arguments exactly as checked.
+    identity: Callable[[dict], Any] | None = None
+    # A tool where each call is meant as one more press (media keys:
+    # play/pause toggles, next track) sets this to True: calling it again
+    # is never taken for a repeat.
+    repeatable: bool = False
 
     def __post_init__(self):
         if self.risk not in RISK_LEVELS:
@@ -108,6 +127,34 @@ class Tool:
         content: text in a file or on a web page must not be able to
         work this PC without the user seeing it first."""
         return self.needs_approval or (self.risk == "control" and self.gate_after_external)
+
+    @property
+    def changes_state(self):
+        """Anything but "read": it changes something in Cortana or on this PC."""
+        return self.risk != "read"
+
+    @property
+    def checks_repeats(self):
+        return self.changes_state and not self.repeatable
+
+    def target(self, arguments):
+        """
+        A text key for what this call would act on: two calls with the
+        same key would do the same thing. Stored with the action, so the
+        key recorded at the time is what later calls are compared with.
+        """
+
+        value = arguments
+        if self.identity:
+            try:
+                value = self.identity(arguments)
+            except Exception:
+                value = arguments
+
+        text = json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+        if len(text) > MAX_TARGET_CHARS:
+            text = "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return f"{self.name}:{text}"
 
     def describe(self, arguments):
         if self.summarize:

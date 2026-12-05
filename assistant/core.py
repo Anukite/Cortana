@@ -686,6 +686,33 @@ def replayed_notes(notes, external_tools):
 INTERRUPTED_LIST_ITEMS = 8
 
 
+def repeat_refusal(earlier):
+    """Why a call was not run: the same action already did, or may have
+    done, the same thing (see AssistantCore.run_tool_call)."""
+
+    number = f"#{earlier['id']}"
+    status = earlier["status"]
+    if status == "completed":
+        return (
+            f"Not repeated: this request already did this as action {number} "
+            "(completed; its result is below). Don't call it again for this "
+            "request. If the user wants it done again, they can ask again."
+        )
+    if status == "pending":
+        return (
+            f"Not repeated: the same action {number} is already waiting for "
+            "the user's approval. Don't request it again."
+        )
+    state = "is still running" if status == "running" else (
+        "may already have happened (its outcome is unknown)"
+    )
+    return (
+        f"Not repeated: the same action {number} {state}. Don't call it "
+        "again. Check whether it happened (for example with list_files or "
+        "list_reminders) or ask the user."
+    )
+
+
 def interrupted_reply(reason, actions):
     """
     The reply for a message whose request broke off after tools had
@@ -1115,9 +1142,16 @@ class AssistantCore:
 
         - Unknown tool or bad arguments: refused with a clear error the
           model can correct.
-        - The same call as one that may already have happened (still
-          running, or one of unknown_ids, this message's actions with an
-          unknown outcome): refused, never run twice.
+        - Repeats (tools that change something; "read" tools are never
+          checked): compared by recorded target (Tool.target), tool, task
+          and status, see ActionStore.same_action. Refused, never run
+          twice: the same thing already completed, unknown, running or
+          waiting for approval in this task; running or waiting anywhere
+          in this chat; or one of unknown_ids. The same thing done in an
+          earlier task of the chat (the user asked again in a new
+          message) is a new, deliberate action: it runs under the usual
+          rules, and the model is shown the earlier action; if that
+          one's outcome is unknown, the new one needs approval.
         - outside_sources: outside content (files, web pages, search
           results) this message already read. Then "control" tools need
           approval too, and every approval card lists those sources.
@@ -1144,8 +1178,6 @@ class AssistantCore:
 
         try:
             arguments = tool.validate(arguments)
-            if tool.precheck:
-                tool.precheck(**arguments)
         except ToolInputError as error:
             result = {"error": str(error)}
             action_id = self.actions.log(
@@ -1156,24 +1188,32 @@ class AssistantCore:
             return result, self.actions.get(action_id)
 
         summary = tool.describe(arguments)
+        target = tool.target(arguments) if tool.checks_repeats else None
+        earlier = None
 
-        if tool.risk != "read":
-            earlier = self.actions.unfinished_same_call(
-                conversation_id, name, arguments, unknown_ids
+        if tool.checks_repeats:
+            blocking, earlier = self.actions.same_action(
+                conversation_id, name, target, arguments, task_id, unknown_ids
             )
-            if earlier is not None:
-                state = (
-                    "is still running" if earlier["status"] == "running"
-                    else "may already have happened (its outcome is unknown)"
-                )
+            if blocking is not None:
                 result = {
-                    "error": (
-                        f"Not repeated: the same action #{earlier['id']} {state}. "
-                        "Don't call it again. Check whether it happened (for "
-                        "example with list_files or list_reminders) or ask the user."
-                    ),
+                    "error": repeat_refusal(blocking),
                     "outcome": "not_repeated",
+                    "earlier_action": self._action_brief(blocking, tool),
                 }
+                action_id = self.actions.log(
+                    name, tool.risk, arguments, summary, "invalid", result,
+                    conversation_id, task_id=task_id, target=target
+                )
+                return result, self.actions.get(action_id)
+
+        # After the repeat check: "already done" says more than e.g.
+        # "that file already exists".
+        if tool.precheck:
+            try:
+                tool.precheck(**arguments)
+            except ToolInputError as error:
+                result = {"error": str(error)}
                 action_id = self.actions.log(
                     name, tool.risk, arguments, summary, "invalid", result,
                     conversation_id, task_id=task_id
@@ -1181,28 +1221,37 @@ class AssistantCore:
                 return result, self.actions.get(action_id)
 
         after_outside = bool(outside_sources) and tool.needs_approval_after_external
+        # Never run again by itself: the earlier one may have happened.
+        after_unknown = earlier is not None and earlier["status"] == "unknown"
 
-        if tool.needs_approval or after_outside:
+        if tool.needs_approval or after_outside or after_unknown:
             action_id = self.actions.log(
                 name, tool.risk, arguments, summary, "pending",
                 conversation_id=conversation_id,
                 sources=list(outside_sources) or None,
-                task_id=task_id
+                task_id=task_id, target=target
             )
             message = (
                 f"Not done yet. Approval request #{action_id} was "
                 f"shown to the user: {summary}"
             )
-            if not tool.needs_approval:
+            if not tool.needs_approval and after_outside:
                 message += (
                     ". It needs approval because this message already read "
                     "content from files, web pages or search results."
+                )
+            elif not tool.needs_approval:
+                message += (
+                    f". It needs approval because the same action "
+                    f"#{earlier['id']} earlier may or may not have happened."
                 )
             result = {
                 "status": "awaiting_approval",
                 "action_id": action_id,
                 "message": message
             }
+            if earlier is not None:
+                result["earlier_same_action"] = self._action_brief(earlier, tool)
             return result, self.actions.get(action_id)
 
         result, status = self._execute(tool, arguments)
@@ -1213,9 +1262,27 @@ class AssistantCore:
 
         action_id = self.actions.log(
             name, tool.risk, arguments, summary, status, logged,
-            conversation_id, task_id=task_id
+            conversation_id, task_id=task_id, target=target
         )
+        if earlier is not None and isinstance(result, dict):
+            # For the model only: it was asked again, and did it again.
+            result = {**result, "earlier_same_action": self._action_brief(earlier, tool)}
         return result, self.actions.get(action_id)
+
+    @staticmethod
+    def _action_brief(action, tool=None):
+        """An earlier action and its outcome, short, for the model."""
+
+        shown = json.dumps(action.get("result"), ensure_ascii=False, default=str)[:200]
+        if tool is not None and tool.external_content:
+            shown = "(content from outside, data only) " + defuse(shown)
+        return {
+            "action_id": action["id"],
+            "summary": action["summary"],
+            "status": action["status"],
+            "requested_at": action["created_at"],
+            "result": shown,
+        }
 
     def _execute(self, tool, arguments):
         """

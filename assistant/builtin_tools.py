@@ -11,11 +11,12 @@ Raise ToolInputError for problems the model can fix (bad input); any
 other exception is reported to the model as a generic tool failure.
 """
 
+import hashlib
 import os
 import webbrowser
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 from assistant.monitor import get_system_stats
 from assistant.toolkit import Param, Tool, ToolInputError
@@ -28,6 +29,40 @@ from assistant.media import KINDS, MAX_RESULTS, MediaError, MediaLibrary
 from assistant.computer import (
     FOLDER_NAMES, MAX_STEPS, MEDIA_KEYS, POWER_ACTIONS, Computer, ComputerError
 )
+
+
+# -------------------------
+# REPEAT CHECK: what a call acts on (Tool.identity)
+# -------------------------
+# Exact rules only, never a guess at meaning. Tools without one compare
+# their checked arguments exactly.
+
+def collapse(text):
+    """Case and runs of spaces ignored (app names, as find_app does)."""
+    return " ".join(str(text or "").split()).casefold()
+
+
+def url_identity(arguments):
+    """
+    Only changes that can't change which page opens: the scheme and the
+    host are lower-cased (they are case-insensitive), the default port
+    is dropped and an empty path is "/". Path, query and #fragment stay
+    exactly as given.
+    """
+
+    url = arguments.get("url", "")
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        return {"url": url}
+    scheme = parts.scheme.lower()
+    if port is not None and (scheme, port) not in (("http", 80), ("https", 443)):
+        host = f"{host}:{port}"
+    userinfo = parts.netloc.rpartition("@")[0]
+    netloc = f"{userinfo}@{host}" if userinfo else host
+    return {"url": urlunsplit((scheme, netloc, parts.path or "/", parts.query, parts.fragment))}
 
 
 # -------------------------
@@ -175,7 +210,8 @@ def register_builtin_tools(registry, core):
                 max_length=2000
             )
         },
-        summarize=lambda args: f"Open {args['url']} in your browser"
+        summarize=lambda args: f"Open {args['url']} in your browser",
+        identity=url_identity,
     ))
 
     register_file_tools(registry, core)
@@ -270,6 +306,23 @@ def register_file_tools(registry, core):
         summarize=lambda args: f"Search your files for \"{args['query']}\""
     ))
 
+    def write_identity(arguments):
+        """The file it writes, as the files folder resolves the path
+        (case ignored: Windows file names are case-insensitive), the mode
+        and the exact text."""
+        path = arguments.get("path", "")
+        try:
+            path = area.relative(area.resolve(area.note_path(path)))
+        except ToolInputError:
+            pass
+        return {
+            "file": path.replace("\\", "/").casefold(),
+            "mode": arguments.get("mode") or "create",
+            "content_sha256": hashlib.sha256(
+                arguments.get("content", "").encode("utf-8")
+            ).hexdigest(),
+        }
+
     registry.register(Tool(
         name="write_file",
         description=(
@@ -303,7 +356,8 @@ def register_file_tools(registry, core):
             )
         },
         summarize=area.describe_write,
-        precheck=area.precheck_write
+        precheck=area.precheck_write,
+        identity=write_identity,
     ))
 
 
@@ -494,6 +548,21 @@ def register_computer_tools(registry, core):
                 raise ToolInputError(str(error)) from None
         return run
 
+    def app_identity(arguments):
+        """The Start menu entry the name opens (as open_app finds it);
+        if it doesn't resolve to one, the name with case ignored."""
+        try:
+            return {"app": computer.find_app(arguments.get("name", ""))["app_id"]}
+        except ComputerError:
+            return {"name": collapse(arguments.get("name", ""))}
+
+    def wallpaper_identity(arguments):
+        """The downloaded photo the name points at."""
+        try:
+            return {"file": computer._download(arguments.get("name", "")).name.casefold()}
+        except ComputerError:
+            return {"name": str(arguments.get("name", "")).strip().replace("\\", "/").casefold()}
+
     registry.register(Tool(
         name="open_app",
         description=(
@@ -505,6 +574,7 @@ def register_computer_tools(registry, core):
         risk="control",
         params={"name": Param("string", "The app's name as the user said it.", max_length=80)},
         summarize=lambda args: f"Open {args.get('name', '')}",
+        identity=app_identity,
     ))
 
     registry.register(Tool(
@@ -546,6 +616,7 @@ def register_computer_tools(registry, core):
                            required=False, minimum=1, maximum=MAX_STEPS),
         },
         summarize=lambda args: args.get("action", "").replace("_", " ").capitalize(),
+        repeatable=True,  # each call is one more key press (play/pause toggles)
     ))
 
     registry.register(Tool(
@@ -568,6 +639,7 @@ def register_computer_tools(registry, core):
         risk="control",
         params={"name": Param("string", "The downloaded photo's file name.", max_length=200)},
         summarize=lambda args: f"Set {args.get('name', '')} as your wallpaper",
+        identity=wallpaper_identity,
     ))
 
     registry.register(Tool(

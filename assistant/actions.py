@@ -124,6 +124,13 @@ class ActionStore:
                     "ALTER TABLE tool_actions ADD COLUMN task_id INTEGER"
                 )
 
+            # What the action acts on, for the repeat check (Tool.target):
+            # e.g. the resolved app or file. Empty for older actions.
+            if "target" not in columns:
+                db.execute(
+                    "ALTER TABLE tool_actions ADD COLUMN target TEXT"
+                )
+
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_tool_actions_task
                 ON tool_actions (task_id)
@@ -145,7 +152,7 @@ class ActionStore:
         return item
 
     def log(self, tool, risk, arguments, summary, status, result=None,
-            conversation_id=None, sources=None, task_id=None):
+            conversation_id=None, sources=None, task_id=None, target=None):
 
         now = _now().isoformat()
         finished = status not in ("pending", "running")
@@ -156,8 +163,9 @@ class ActionStore:
                 """
                 INSERT INTO tool_actions
                 (tool, risk, arguments, summary, status, result,
-                 created_at, resolved_at, conversation_id, sources, task_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 created_at, resolved_at, conversation_id, sources, task_id,
+                 target)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     tool,
@@ -170,7 +178,8 @@ class ActionStore:
                     now if finished else None,
                     conversation_id,
                     _to_json(list(sources)) if sources else None,
-                    task_id
+                    task_id,
+                    target
                 )
             )
 
@@ -305,34 +314,58 @@ class ActionStore:
 
         return [self._row(row) for row in rows]
 
-    def unfinished_same_call(self, conversation_id, tool, arguments, unknown_ids=()):
+    def same_action(self, conversation_id, tool, target, arguments,
+                    task_id=None, unknown_ids=()):
         """
-        An earlier identical call (same chat, tool and arguments) that may
-        already have happened: one still running, or one of unknown_ids
-        whose outcome is unknown. Returns that action or None.
+        The repeat check for a tool that changes something. Compares the
+        recorded target (Tool.target; for older actions without one, the
+        exact arguments), the tool, the task, the chat and the status;
+        never the model's wording.
+
+        Returns (blocking, earlier):
+        - blocking: an action that did or may have done the same thing,
+          so the new call must not run:
+            - in the same task: completed, unknown, running or pending;
+            - anywhere in the chat: running or pending (it is happening
+              or waiting for approval);
+            - one of unknown_ids (this message's unknown outcomes).
+        - earlier: otherwise, the newest completed or unknown one from an
+          earlier task in the chat (the user asked again in a new
+          message): it may run as a new action; the caller shows it.
         """
 
-        unknown_ids = [int(i) for i in unknown_ids]
-        marks = ",".join("?" * len(unknown_ids))
-        also_unknown = f"OR (status = 'unknown' AND id IN ({marks}))" if unknown_ids else ""
+        self.expire_old()
+        unknown_ids = {int(i) for i in unknown_ids}
 
         with self.connect() as db:
             rows = db.execute(
-                f"""
+                """
                 SELECT * FROM tool_actions
-                WHERE tool = ? AND conversation_id IS ?
-                  AND (status = 'running' {also_unknown})
+                WHERE tool = ?
+                  AND (conversation_id IS ? OR (? IS NOT NULL AND task_id = ?))
+                  AND status IN ('completed', 'unknown', 'running', 'pending')
                 ORDER BY id DESC
                 """,
-                (tool, conversation_id, *unknown_ids)
+                (tool, conversation_id, task_id, task_id)
             ).fetchall()
 
+        earlier = None
         for row in rows:
             action = self._row(row)
-            if action["arguments"] == arguments:
-                return action
+            if action.get("target"):
+                same = action["target"] == target
+            else:
+                same = action["arguments"] == arguments
+            if not same:
+                continue
+            in_task = task_id is not None and action.get("task_id") == task_id
+            if (in_task or action["status"] in ("running", "pending")
+                    or action["id"] in unknown_ids):
+                return action, None
+            if earlier is None:
+                earlier = action
 
-        return None
+        return None, earlier
 
     def recent(self, limit=50):
 
