@@ -68,11 +68,10 @@ def allow_microphone_for(window, base_url):
     local page itself. Any other site would be refused."""
     state = {"hooked": False}
 
+    # These are Windows .NET parts, reachable only while the app runs
+    # (pywebview loads them), so the editor can't see them: not an error.
     def hook():
-        from Microsoft.Web.WebView2.Core import (
-            CoreWebView2PermissionKind,
-            CoreWebView2PermissionState,
-        )
+        from Microsoft.Web.WebView2.Core import CoreWebView2PermissionKind, CoreWebView2PermissionState  # pyright: ignore
 
         def on_permission(sender, args):
             if args.PermissionKind != CoreWebView2PermissionKind.Microphone:
@@ -90,7 +89,7 @@ def allow_microphone_for(window, base_url):
             return
         state["hooked"] = True
         # WebView2 may only be touched from the window's own thread.
-        from System import Func, Type
+        from System import Func, Type  # pyright: ignore  (.NET, see hook above)
 
         def run():
             hook()
