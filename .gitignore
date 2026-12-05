@@ -4,6 +4,8 @@ __pycache__/
 .venv/
 venv/
 jarvis_memory.db
+jarvis_memory.db-wal
+jarvis_memory.db-shm
 computer_settings.json
 wallpaper_before_cortana.*
 

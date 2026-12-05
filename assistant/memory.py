@@ -7,6 +7,31 @@ from difflib import SequenceMatcher
 
 DB_PATH = Path(__file__).resolve().parent.parent / "jarvis_memory.db"
 
+# A write waits up to this long for another one to finish, instead of
+# failing with "database is locked".
+BUSY_TIMEOUT_SECONDS = 10
+
+_wal_ready = set()
+
+
+def open_database(path=None):
+    """
+    A connection to Cortana's database. Chat, the memory worker and the
+    reminder clock use it at the same time, so it runs in WAL mode:
+    reading never waits for a write, and writes wait for each other
+    (up to BUSY_TIMEOUT_SECONDS) instead of failing.
+    WAL keeps two extra files next to the database (-wal and -shm); copy
+    all three, or close Cortana first, when backing it up.
+    """
+    path = DB_PATH if path is None else path
+    db = sqlite3.connect(path, timeout=BUSY_TIMEOUT_SECONDS)
+    db.row_factory = sqlite3.Row
+    if str(path) not in _wal_ready:
+        # Stored in the file itself; only needs setting once.
+        db.execute("PRAGMA journal_mode=WAL")
+        _wal_ready.add(str(path))
+    return db
+
 MEMORY_CATEGORIES = {
     "preference",
     "project",
@@ -52,9 +77,7 @@ class MemoryStore:
         self.initialize_database()
 
     def connect(self):
-        db = sqlite3.connect(DB_PATH)
-        db.row_factory = sqlite3.Row
-        return db
+        return open_database(DB_PATH)
 
     def initialize_database(self):
 
@@ -89,6 +112,14 @@ class MemoryStore:
                 db.execute("""
                     ALTER TABLE messages
                     ADD COLUMN conversation_id INTEGER
+                """)
+
+            # What the tools returned during a reply (ids, file names...),
+            # so the next turns can still use it. Never shown in the chat.
+            if "tool_notes" not in message_columns:
+                db.execute("""
+                    ALTER TABLE messages
+                    ADD COLUMN tool_notes TEXT
                 """)
 
             db.execute("""
@@ -294,8 +325,10 @@ class MemoryStore:
     # CONVERSATION MEMORY
     # -------------------------
 
-    def add(self, role, content, conversation_id=None):
-        """Store a message in a chat (the latest one if none is given)."""
+    def add(self, role, content, conversation_id=None, tool_notes=None):
+        """Store a message in a chat (the latest one if none is given).
+        tool_notes: a short summary of the reply's tool results, for the
+        model only."""
 
         if conversation_id is None:
             conversation_id = self.latest_conversation_id()
@@ -307,10 +340,10 @@ class MemoryStore:
             db.execute(
                 """
                 INSERT INTO messages
-                (role, content, created_at, conversation_id)
-                VALUES (?, ?, ?, ?)
+                (role, content, created_at, conversation_id, tool_notes)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (role, content, now, conversation_id)
+                (role, content, now, conversation_id, tool_notes or None)
             )
             db.execute(
                 "UPDATE conversations SET updated_at = ? WHERE id = ?",
@@ -327,7 +360,7 @@ class MemoryStore:
 
             rows = db.execute(
                 """
-                SELECT role, content
+                SELECT role, content, tool_notes
                 FROM messages
                 WHERE conversation_id = ?
                 ORDER BY id DESC
@@ -336,10 +369,13 @@ class MemoryStore:
                 (conversation_id, limit)
             ).fetchall()
 
-        return [
-            {"role": row["role"], "content": row["content"]}
-            for row in reversed(rows)
-        ]
+        messages = []
+        for row in reversed(rows):
+            item = {"role": row["role"], "content": row["content"]}
+            if row["tool_notes"]:
+                item["tool_notes"] = row["tool_notes"]
+            messages.append(item)
+        return messages
 
     def search_messages(self, keyword, limit=20):
 

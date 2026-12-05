@@ -187,7 +187,7 @@ def gemini_search(query, core):
             "error": (
                 "Web search failed. The configured Gemini model may not "
                 "support Google Search, or the search service is "
-                "unavailable. Details are in the terminal."
+                "unavailable. Details are in the log file."
             )
         }
 

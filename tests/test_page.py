@@ -25,6 +25,7 @@ check("the desktop app gets its app-only styles", '<html lang="en" class="deskto
 check("only the desktop app has the fullscreen button",
       'id="fullscreen-toggle"' in app_html and 'id="fullscreen-toggle"' not in html)
 check("effects are loaded", "effects.css" in html and "effects.js" in html)
+check("the page catches up when shown again", 'addEventListener("visibilitychange"' in html)
 
 # A syntax error anywhere in the page script stops the whole interface
 # (empty dashboard, frozen clock). Node.js can check it without a browser.

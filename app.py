@@ -231,10 +231,10 @@ def chat():
 
         app.logger.exception(f"{ASSISTANT_NAME} request failed")
 
-        activity.add("ERROR", "Chat request failed; see terminal")
+        activity.add("ERROR", "Chat request failed; details are in the log file")
 
         return jsonify({
-            "error": "The AI request failed. Check the terminal and API configuration."
+            "error": "The AI request failed. The details are in Cortana's log file."
         }), 500
 
 
@@ -263,10 +263,10 @@ def chat_stream():
 
         except Exception:
             app.logger.exception(f"{ASSISTANT_NAME} stream failed")
-            activity.add("ERROR", "Chat request failed; see terminal")
+            activity.add("ERROR", "Chat request failed; details are in the log file")
             yield json.dumps({
                 "type": "done",
-                "reply": "The AI request failed. Check the terminal and API configuration.",
+                "reply": "The AI request failed. The details are in Cortana's log file.",
                 "is_status": True,
                 "actions": [],
                 "conversation_id": conversation_id,
@@ -944,6 +944,8 @@ def reject_action(action_id):
 
 if __name__ == "__main__":
 
+    from assistant.logs import SERVER_LOG_NAME, setup_logging
+    print(f"Log file: {setup_logging(name=SERVER_LOG_NAME)}")
     print(f"{ASSISTANT_NAME} files folder: {core.files.root}")
     start_background_jobs()
 

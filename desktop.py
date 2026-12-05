@@ -218,42 +218,6 @@ def create_window(base_url, title, hidden=False):
     return window
 
 
-class _Tee:
-    """Writes to the log file, and to the console too if there is one."""
-
-    def __init__(self, log, console):
-        self.log, self.console = log, console
-
-    def write(self, text):
-        self.log.write(text)
-        if self.console is not None:
-            try:
-                self.console.write(text)
-            except Exception:
-                pass
-        return len(text)
-
-    def flush(self):
-        self.log.flush()
-        if self.console is not None:
-            try:
-                self.console.flush()
-            except Exception:
-                pass
-
-    def isatty(self):
-        return False
-
-
-def log_to_file():
-    """Server messages and errors always go to desktop.log (a fresh one
-    each start), so problems can be looked up afterwards."""
-    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-    log = open(STORAGE_DIR / "desktop.log", "w", encoding="utf-8", buffering=1)
-    sys.stdout = _Tee(log, sys.stdout)
-    sys.stderr = _Tee(log, sys.stderr)
-
-
 WINDOW_TITLE = "Cortana"
 INSTANCE_LOCK = "Local\\Cortana.Assistant.Desktop.Instance"
 WAIT_FOR_CLOSING_SECONDS = 15
@@ -342,6 +306,24 @@ def bring_to_front(hwnd_value):
             user32.AttachThreadInput(own_thread, front_thread, False)
 
 
+def page_controller(browser):
+    """
+    The WebView2 controller inside pywebview's WinForms control. Its
+    IsVisible is what puts the page to sleep; the control keeps it private,
+    and its own Visible flag doesn't reach it once the window is hidden.
+    """
+    from System.Reflection import BindingFlags  # pyright: ignore
+
+    flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public
+    kind = browser.GetType()
+    while kind is not None:
+        for field in kind.GetFields(flags):
+            if field.FieldType.Name == "CoreWebView2Controller":
+                return field.GetValue(browser)
+        kind = kind.BaseType
+    return None
+
+
 class Background:
     """Icon by the clock, the shortcut, and closing to the icon instead of
     quitting (see desktop_background.py)."""
@@ -407,12 +389,47 @@ class Background:
             return None
 
         self.window.native.Invoke(Func[Type](show_it))
+        # The page may be asleep while hidden (see set_page_visible); let it
+        # pick the reminder up now, e.g. to read it aloud with its voice.
+        try:
+            self.window.evaluate_js("window.refreshReminders && refreshReminders()")
+        except Exception as error:
+            print(f"Couldn't wake the page for a reminder: {error}")
+
+    def set_page_visible(self, visible):
+        """
+        Tells WebView2 whether the page can be seen. Hiding the window by
+        the clock doesn't tell it on its own, so the page kept drawing its
+        animations (about 13% CPU) for nobody. Hidden, the page sleeps like
+        a background browser tab: animations and the particle canvas stop,
+        polling slows, and everything resumes as it was when shown.
+        """
+        from System import Func, Type  # pyright: ignore  (.NET, loaded by pywebview)
+
+        def apply():
+            browser = getattr(self.window.native, "webview", None)
+            if browser is not None:
+                controller = page_controller(browser)
+                if controller is not None:
+                    controller.IsVisible = bool(visible)
+                else:
+                    print("Couldn't find the page's WebView2 controller; it keeps drawing while hidden.")
+            return None
+
+        try:
+            self.window.native.Invoke(Func[Type](apply))
+        except Exception as error:
+            print(f"Couldn't tell the page it's {'shown' if visible else 'hidden'}: {error}")
+
+    def hide(self):
+        self.window.hide()
+        self.set_page_visible(False)
 
     def on_closing(self):
         """Closing the window hides it by the clock (Quit is in the icon's menu)."""
         if self.quitting or self.tray is None:
             return None
-        threading.Thread(target=self.window.hide, daemon=True).start()
+        threading.Thread(target=self.hide, daemon=True).start()
 
         settings = load_settings()
         if not settings.get("tray_tip_shown"):
@@ -429,6 +446,7 @@ class Background:
 
     def show(self, listen=False):
         """Brings her window to the front; with listen, she starts listening."""
+        self.set_page_visible(True)
         self.window.show()
         if self.hwnd:
             bring_to_front(self.hwnd)
@@ -462,7 +480,8 @@ def main():
         # Its own taskbar icon and group, instead of Python's.
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
 
-    log_to_file()
+    from assistant.logs import setup_logging
+    setup_logging()
 
     import app as app_module
 

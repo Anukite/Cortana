@@ -56,8 +56,13 @@ connects to it.
 - The browsers' online voices aren't available in the app's window
   (only Windows' own, Zira), so use a **Gemini voice** there (see Voice).
 - Settings such as the chosen voice are kept in
-  `%LOCALAPPDATA%\Cortana\desktop`, along with `desktop.log` (server
-  messages and errors).
+  `%LOCALAPPDATA%\Cortana\desktop`.
+- Messages and errors go to `%LOCALAPPDATA%\Cortana\logs\cortana.log`
+  (`cortana-server.log` when `app.py` runs on its own, e.g. from
+  `run_windows.bat`). They are kept across restarts, at most 1 MB each
+  plus 4 older files. Keys and passwords are blanked, chat
+  messages aren't written there, and successful page requests are left
+  out.
 
 ## Configuration (`.env`)
 

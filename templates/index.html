@@ -4660,6 +4660,16 @@
           refreshPendingBadge();
         }
       }, 5000);
+
+      // Shown again (e.g. from the icon by the clock): catch up at once
+      // instead of waiting for the next poll.
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) return;
+        tick();
+        refreshStatus();
+        refreshPendingBadge();
+        refreshReminders();
+      });
     </script>
     <script src="{{ url_for('static', filename='effects.js') }}"></script>
   </body>

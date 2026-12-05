@@ -39,4 +39,61 @@ check("goes fullscreen", controls.toggle_fullscreen() is True and FakeWindow.fli
 check("fullscreen is remembered", desktop.load_settings().get("fullscreen") is True)
 check("and back", controls.toggle_fullscreen() is False and desktop.load_settings()["fullscreen"] is False)
 
+# Hidden by the clock: WebView2 is told, so the page stops drawing for nobody.
+import sys
+import types as pytypes
+
+fake_system = pytypes.ModuleType("System")
+class _Func:
+    def __getitem__(self, _):
+        return lambda function: function
+fake_system.Func = _Func()
+fake_system.Type = object
+sys.modules.setdefault("System", fake_system)
+
+
+class FakeController:
+    IsVisible = True
+
+
+class FakeBrowser:
+    def __init__(self):
+        self.controller = FakeController()
+
+
+desktop.page_controller = lambda browser: browser.controller
+
+
+class FakeNative:
+    def __init__(self):
+        self.webview = FakeBrowser()
+    def Invoke(self, function):
+        return function()
+
+
+class FakeShownWindow:
+    def __init__(self):
+        self.native = FakeNative()
+        self.calls = []
+    def hide(self):
+        self.calls.append("hide")
+    def show(self):
+        self.calls.append("show")
+    def evaluate_js(self, code):
+        self.calls.append(code)
+
+
+window = FakeShownWindow()
+extras = desktop.Background(window)
+extras.hide()
+check("hiding hides the window", window.calls == ["hide"])
+check("and tells the page it can't be seen", window.native.webview.controller.IsVisible is False)
+extras.show()
+check("showing tells the page it can be seen again", window.native.webview.controller.IsVisible is True)
+check("and shows the window", "show" in window.calls)
+
+window.native.webview = None
+extras.hide()  # an older WebView2 without the control: no crash
+check("no browser control doesn't break hiding", window.calls[-1] == "hide")
+
 finish()

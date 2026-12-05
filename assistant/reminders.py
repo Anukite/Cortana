@@ -10,7 +10,6 @@ fires as soon as she starts, marked as missed.
 A fired reminder stays as an alert until it's dismissed or snoozed.
 """
 
-import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -90,9 +89,8 @@ class Reminders:
     # ---- storage ----
 
     def connect(self):
-        db = sqlite3.connect(memory_module.DB_PATH)
-        db.row_factory = sqlite3.Row
-        return db
+        # Read DB_PATH at call time so tests can point it elsewhere.
+        return memory_module.open_database(memory_module.DB_PATH)
 
     def _create_table(self):
         with self.connect() as db:

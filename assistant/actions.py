@@ -15,7 +15,6 @@ Status values:
 """
 
 import json
-import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from assistant import memory as memory_module
@@ -51,9 +50,7 @@ class ActionStore:
 
     def connect(self):
         # Read DB_PATH at call time so tests can point it elsewhere.
-        db = sqlite3.connect(memory_module.DB_PATH)
-        db.row_factory = sqlite3.Row
-        return db
+        return memory_module.open_database(memory_module.DB_PATH)
 
     def initialize_database(self):
 

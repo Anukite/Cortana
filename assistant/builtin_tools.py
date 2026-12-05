@@ -195,10 +195,9 @@ def register_file_tools(registry, core):
     area = FileArea(folder)
     core.files = area
 
-    location = (
-        "the user's files folder (the only folder you can access; "
-        "paths are relative to it, e.g. 'notes/ideas.md')"
-    )
+    # The prompt's FILE RULES explain the folder; no need to repeat it in
+    # every description.
+    location = "the user's files folder"
 
     registry.register(Tool(
         name="list_files",
@@ -355,8 +354,7 @@ def register_reminder_tools(registry, reminders):
             "Set a reminder or a timer. When it's due, the assistant says it "
             "aloud and shows it, even if its window is hidden. Use in_minutes "
             "for 'in 20 minutes' / timers (decimals are fine: 0.5 = 30 "
-            "seconds), or at for a clock time. Give exactly one of them. "
-            "Confirm the time from the result (its 'due' field) to the user."
+            "seconds), or at for a clock time. Give exactly one of them."
         ),
         function=set_reminder,
         risk="personal",
@@ -375,8 +373,7 @@ def register_reminder_tools(registry, reminders):
             "at": Param(
                 "string",
                 "Local date and time, 'YYYY-MM-DD HH:MM' (24-hour), or just "
-                "'HH:MM' for the next time it's that time. Use the current "
-                "time from the instructions to work out dates like 'tomorrow'.",
+                "'HH:MM' for the next time it's that time.",
                 required=False, max_length=40,
             ),
         },
@@ -437,8 +434,7 @@ def register_media_tools(registry, core):
         name="search_media",
         description=(
             "Search free stock photos or videos on Pixabay, Unsplash and Pexels "
-            "(free to use, no watermarks; Unsplash has photos only). Small previews are shown to the user "
-            "below your reply automatically, numbered like the results. "
+            "(free to use, no watermarks; Unsplash has photos only). "
             "Use it when the user wants a picture, wallpaper, background, "
             "photo or video clip of something."
         ),
