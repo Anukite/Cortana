@@ -13,6 +13,8 @@ Messages the fake model understands:
 - anything with "note"    -> write_file approval card with a preview
 - anything with "files"   -> lists the (temporary) files folder
 - anything else           -> a plain reply
+
+Gemini voices play a soft hum instead of speech (no quota used).
 """
 
 from helpers import FILES_DIR  # must be the first import
@@ -125,6 +127,28 @@ def fake_stream(model, contents, config):
 core.client = pytypes.SimpleNamespace(models=pytypes.SimpleNamespace(
     generate_content=fake_generate, generate_content_stream=fake_stream))
 core.model = "fake-demo-model"
+
+
+def fake_speech(model, input, **kwargs):
+    """Gemini voices in the demo: a soft hum, longer for longer text."""
+    import math
+    import struct
+    import time
+
+    seconds = min(6.0, 0.4 + len(input[0]["content"][0]["text"]) / 40)
+    rate = core_module.SPEECH_SAMPLE_RATE
+    samples = [int(6000 * math.sin(2 * math.pi * 220 * i / rate) * math.sin(math.pi * i / (seconds * rate)))
+               for i in range(int(seconds * rate))]
+    pcm = struct.pack(f"<{len(samples)}h", *samples)
+    for start in range(0, len(pcm), 9600):
+        time.sleep(0.05)
+        yield pytypes.SimpleNamespace(
+            event_type="step.delta",
+            delta=pytypes.SimpleNamespace(type="audio", data=pcm[start:start + 9600]))
+
+
+core.speech_client = pytypes.SimpleNamespace(
+    interactions=pytypes.SimpleNamespace(create=lambda **kw: fake_speech(**kw)))
 
 print(f"Demo server with a fake model: http://127.0.0.1:{PORT}")
 print(f"Temporary files folder: {FILES_DIR}")

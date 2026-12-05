@@ -21,6 +21,22 @@ approval center, and a few read-only tools. AI replies require a Gemini API key.
 5. To enable AI, open `.env`, set `GEMINI_API_KEY` and `GEMINI_MODEL`
    (optionally `GEMINI_FALLBACK_MODEL`), save, and restart the app.
 
+### Desktop app
+
+Double-click `run_desktop.bat` to open Cortana in a window of her own
+instead of a browser tab (own taskbar icon, no address bar). It starts the
+local server itself and stops it when you close the window; if
+`run_windows.bat` is already running, it just connects to it.
+
+- It uses Edge's built-in engine (WebView2, part of Windows 11).
+- The microphone is allowed for the local page only, without a prompt.
+- Voice input works as in Edge (your speech goes to Microsoft's service).
+- The browsers' online voices aren't available in the app's window
+  (only Windows' own, Zira), so use a **Gemini voice** there (see Voice).
+- Settings such as the chosen voice are kept in
+  `%LOCALAPPDATA%\Cortana\desktop`, along with `desktop.log` (server
+  messages and errors).
+
 ## Configuration (`.env`)
 
 | Variable                | Required | Purpose                                                       |
@@ -30,6 +46,7 @@ approval center, and a few read-only tools. AI replies require a Gemini API key.
 | `GEMINI_FALLBACK_MODEL` | no       | Model tried when the primary one is overloaded or unavailable |
 | `TAVILY_API_KEY`        | no       | Web search via Tavily (free plan at tavily.com)               |
 | `ASSISTANT_FILES_DIR`   | no       | The one folder the assistant can use (default `Documents\Cortana`) |
+| `GEMINI_SPEECH_MODEL`   | no       | Model for Gemini voices (default `gemini-3.8-flash-tts`)      |
 
 Web search uses Tavily when `TAVILY_API_KEY` is set. Without it, it falls
 back to Gemini's Google Search, which needs Google Search quota on your
@@ -69,7 +86,15 @@ available to you, replace it with one listed in Google AI Studio.
   turn on **Read replies** to also hear replies to typed messages. She speaks
   while the reply streams in, always in a **female voice** (male
   voices are never used). Pick the voice and the language you speak in the
-  bar under the chat. Edge offers the most natural voices (Aria, Jenny, Ava).
+  bar under the chat. **Gemini voices** (Kore, Aoede, Leda, ...) sound the
+  most natural and work everywhere, including the desktop app: the reply
+  text is sent to Gemini and the audio streams back (about 2 seconds before
+  she starts). Free keys only get a few speech requests per day (10 per
+  speech model at the time of writing; each reply uses 1 to 3). When the
+  main speech model is used up she switches to the lite one, and when both
+  are, she uses the browser's voice until the limit resets (the voice status
+  shows "GEMINI VOICE LIMIT"). A paid key removes the limit. If a Gemini
+  request fails or hangs, she reads that part with the browser's voice. Edge offers the most natural voices (Aria, Jenny, Ava).
   In Chrome and Edge, the browser's own speech recognition is used (your
   words appear live; the audio goes to Google or Microsoft). In **Brave** and
   other browsers without a working one, the page records your voice and
@@ -99,6 +124,7 @@ available to you, replace it with one listed in Google AI Studio.
 ## Current structure
 
 - `app.py` — local web server, chat, status and memory endpoints
+- `desktop.py` — the desktop app window (`run_desktop.bat`)
 - `assistant/core.py` — Gemini coordination, chat loop, memory extraction;
   `ASSISTANT_NAME` here sets the assistant's name everywhere
 - `assistant/toolkit.py` — tool registry: schemas, validation, risk levels

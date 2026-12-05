@@ -1,4 +1,5 @@
 
+import base64
 import os
 import json
 import re
@@ -212,6 +213,37 @@ TRANSCRIBE_PROMPT = (
     f"{NO_SPEECH} and nothing else. Never invent words."
 )
 
+# Spoken replies with Gemini's speech models (natural voices that also work
+# in the desktop app, where only Windows' own voices exist otherwise).
+SPEECH_MODEL = "gemini-3.8-flash-tts"
+# Used when the main one hits its limit (each has its own daily allowance;
+# free keys get only a few requests per day for speech).
+SPEECH_FALLBACK_MODEL = "gemini-3.8-flash-lite-tts"
+SPEECH_STYLE = "warm, calm and confident, with a hint of dry wit"
+SPEECH_SAMPLE_RATE = 24000   # the audio comes back as 16-bit mono PCM
+
+# A reply can't wait minutes for its voice: no hidden retries (the page
+# falls back to the browser's voice instead), and a time limit.
+SPEECH_TIMEOUT_SECONDS = 20
+
+# Cortana is female: only Gemini's female voices are offered.
+SPEECH_VOICES = {
+    "Kore": "Firm",
+    "Aoede": "Breezy",
+    "Leda": "Youthful",
+    "Zephyr": "Bright",
+    "Despina": "Smooth",
+    "Sulafat": "Warm",
+    "Achernar": "Soft",
+    "Vindemiatrix": "Gentle",
+    "Callirrhoe": "Easy-going",
+    "Autonoe": "Bright",
+    "Erinome": "Clear",
+    "Laomedeia": "Upbeat",
+    "Gacrux": "Mature",
+    "Pulcherrima": "Forward",
+}
+
 TITLE_PROMPT = (
     "Write a short title (2 to 6 words) for a chat that starts with the "
     "exchange below. Use the language of the user's message. Reply with "
@@ -222,6 +254,34 @@ memory_executor = ThreadPoolExecutor(
     max_workers=1,
     thread_name_prefix="assistant-memory"
 )
+
+
+class SpeechLimitReached(Exception):
+    """Every speech model is at its limit until `until` (a timestamp)."""
+
+    def __init__(self, until):
+        super().__init__("Gemini speech limit reached")
+        self.until = until
+
+
+def is_rate_limit(error):
+    text = str(error).lower()
+    return (
+        getattr(error, "status_code", None) == 429
+        or getattr(error, "code", None) == 429
+        or "rate limit" in text
+        or "too_many_requests" in text
+        or "resource_exhausted" in text
+    )
+
+
+def retry_after_seconds(error):
+    """'Please retry in 23h16m25s' -> seconds (an hour if not stated)."""
+    match = re.search(r"retry in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?", str(error))
+    if match and any(match.groups()):
+        hours, minutes, seconds = (float(g or 0) for g in match.groups())
+        return max(30, hours * 3600 + minutes * 60 + seconds)
+    return 3600
 
 
 class AssistantCore:
@@ -240,6 +300,16 @@ class AssistantCore:
             genai.Client(api_key=self.api_key)
             if self.api_key else None
         )
+
+        # Speech uses Gemini's newer Interactions API (v1beta), so it gets
+        # its own client, made on first use.
+        primary = os.getenv("GEMINI_SPEECH_MODEL", "").strip() or SPEECH_MODEL
+        self.speech_models = [primary] + (
+            [SPEECH_FALLBACK_MODEL] if primary != SPEECH_FALLBACK_MODEL else []
+        )
+        self.speech_client = None
+        # model -> time its limit resets; it isn't asked again before that
+        self.speech_resting_until = {}
 
         # All tools are declared in assistant/builtin_tools.py.
         self.registry = ToolRegistry()
@@ -628,6 +698,83 @@ class AssistantCore:
         text = (response.text or "").strip()
 
         return "" if text == NO_SPEECH else text
+
+    def can_speak(self):
+        return bool(self.api_key) or self.speech_client is not None
+
+    def speak_stream(self, text, voice):
+        """
+        Reads text aloud with a Gemini voice. Yields the audio as it is
+        made: raw 16-bit mono PCM at SPEECH_SAMPLE_RATE, so the page can
+        start playing before the whole reply is spoken.
+        """
+
+        if voice not in SPEECH_VOICES:
+            raise ValueError(f"Unknown voice: {voice}")
+
+        if self.speech_client is None:
+            if not self.api_key:
+                raise RuntimeError("AI is not configured.")
+            self.speech_client = genai.Client(
+                api_key=self.api_key,
+                http_options={
+                    "api_version": "v1beta",
+                    "timeout": SPEECH_TIMEOUT_SECONDS * 1000,
+                    "retry_options": {"attempts": 1},
+                },
+            )
+
+        now = time.time()
+        ready = [m for m in self.speech_models if self.speech_resting_until.get(m, 0) <= now]
+
+        if not ready:
+            raise SpeechLimitReached(min(self.speech_resting_until.values()))
+
+        for model in ready:
+            chunks = self._speech_chunks(model, text, voice)
+            try:
+                first = next(chunks)
+            except StopIteration:
+                return
+            except Exception as error:
+                if not is_rate_limit(error):
+                    raise
+                self.speech_resting_until[model] = time.time() + retry_after_seconds(error)
+                print(f"Speech model {model} hit its limit; resting until it resets.")
+                continue
+
+            yield first
+            yield from chunks
+            return
+
+        raise SpeechLimitReached(min(self.speech_resting_until.values()))
+
+    def _speech_chunks(self, model, text, voice):
+        stream = self.speech_client.interactions.create(
+            model=model,
+            stream=True,
+            store=False,   # nothing is kept on Google's side
+            timeout=SPEECH_TIMEOUT_SECONDS,
+            input=[{
+                "type": "user_input",
+                "content": [{
+                    "type": "text",
+                    "text": text,
+                    "annotations": [{"type": "speech_metadata", "style": SPEECH_STYLE}],
+                }],
+            }],
+            response_format={"type": "audio"},
+            generation_config={"speech_config": [{"voice": voice}]},
+        )
+
+        for event in stream:
+            if event.event_type != "step.delta":
+                continue
+            delta = event.delta
+            if getattr(delta, "type", None) != "audio" or not delta.data:
+                continue
+            data = delta.data
+            yield base64.b64decode(data) if isinstance(data, str) else bytes(data)
 
     def name_conversation_in_background(self, conversation_id, message, reply):
         """Give a new chat a short title based on its first exchange."""

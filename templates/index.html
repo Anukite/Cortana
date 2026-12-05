@@ -12,6 +12,10 @@
       rel="stylesheet"
       href="{{ url_for('static', filename='effects.css') }}"
     />
+    <link
+      rel="icon"
+      href="{{ url_for('static', filename='cortana.ico') }}"
+    />
 
     <style>
       /* MEMORY MANAGEMENT CENTER */
@@ -715,7 +719,10 @@
     </style>
   </head>
 
-  <body data-assistant-name="{{ assistant_name }}">
+  <body
+    data-assistant-name="{{ assistant_name }}"
+    data-speech-voices="{{ speech_voices }}"
+  >
     <div class="hud-backdrop" aria-hidden="true"></div>
     <canvas id="hud-particles" aria-hidden="true"></canvas>
 
@@ -1551,6 +1558,16 @@
       const MALE_VOICE = /\b(male|man|david|mark|guy|george|ryan|christopher|eric|roger|andrew|brian|daniel|thomas|william|james|liam|tony|steffan|conrad|killian|stefan|henri|alvaro|diego|ilir|ahmet|fred|alex|aaron|oliver|arthur|google uk english male)(?:multilingual)?\b/i;
 
       let voiceList = [];
+
+      // Gemini's natural voices (female only), offered by the server when
+      // there's an API key: "Kore:Firm,Aoede:Breezy,..."
+      const GEMINI_VOICES = (document.body.dataset.speechVoices || "")
+        .split(",")
+        .filter(Boolean)
+        .map((entry) => {
+          const [voice, style] = entry.split(":");
+          return { name: "gemini:" + voice, gemini: voice, style, lang: "*", localService: false };
+        });
       let speakReplies = localStorage.getItem(VOICE_SETTINGS.speak) === "on";
       let speechBuffer = "";
       let speechPending = 0;
@@ -1586,7 +1603,8 @@
       }
 
       function renderVoiceOptions() {
-        voiceList = femaleVoices();
+        const browserVoices = femaleVoices();
+        voiceList = GEMINI_VOICES.concat(browserVoices);
 
         const select = $("voice-select");
         select.replaceChildren();
@@ -1604,14 +1622,23 @@
         select.disabled = false;
         $("speak-toggle").disabled = false;
 
-        voiceList.forEach((v) => {
-          const option = document.createElement("option");
-          option.value = v.name;
-          option.textContent =
-            v.name.replace(/^(Microsoft|Google)\s+/, "").replace(/\s*-\s*[^-]*\([^)]*\)$/, "") +
-            " · " + v.lang + (v.localService ? "" : " · online");
-          select.append(option);
-        });
+        function addGroup(label, voices, text) {
+          if (!voices.length) return;
+          const group = document.createElement("optgroup");
+          group.label = label;
+          voices.forEach((v) => {
+            const option = document.createElement("option");
+            option.value = v.name;
+            option.textContent = text(v);
+            group.append(option);
+          });
+          select.append(group);
+        }
+
+        addGroup("Gemini (natural)", GEMINI_VOICES, (v) => `${v.gemini} · ${v.style}`);
+        addGroup("This browser", browserVoices, (v) =>
+          v.name.replace(/^(Microsoft|Google)\s+/, "").replace(/\s*-\s*[^-]*\([^)]*\)$/, "") +
+          " · " + v.lang + (v.localService ? "" : " · online"));
 
         select.value = currentVoice().name;
         updateVoiceStatus();
@@ -1672,6 +1699,12 @@
         const voice = currentVoice();
         if (!spoken || !voice) return;
 
+        if (voice.gemini) geminiSay(spoken, voice.gemini);
+        else browserSay(spoken, voice);
+      }
+
+      function browserSay(spoken, voice) {
+        if (!voice || !synth) return;
         const utterance = new SpeechSynthesisUtterance(spoken);
         utterance.voice = voice;
         utterance.lang = voice.lang;
@@ -1686,6 +1719,215 @@
         };
 
         synth.speak(utterance);
+      }
+
+      /* Gemini voices
+         Each piece of a reply goes to /api/speak, which streams the audio
+         back as it's made (16-bit mono PCM). It's played with Web Audio,
+         piece after piece without gaps. The first sentence goes alone so
+         she starts quickly; sentences that arrive meanwhile are sent
+         together. If Gemini fails, that part is read with the browser's
+         own voice instead. */
+      const SPEECH_RATE = 24000;
+      const SPEECH_BATCH_CHARS = 600;
+      const FIRST_AUDIO_MS = 10000;
+      const STALL_MS = 8000;
+
+      const gemini = {
+        queue: [],        // sentences waiting to be sent
+        busy: false,      // a request is streaming
+        ctx: null,        // AudioContext
+        playhead: 0,      // when the scheduled audio ends
+        sources: new Set(),
+        controller: null, // aborts the current request
+        run: 0,           // bumps on stop, so old requests are ignored
+        restingUntil: 0,  // Gemini's voice limit is reached until then
+      };
+
+      function audioContext() {
+        if (!gemini.ctx) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx) return null;
+          gemini.ctx = new Ctx();
+        }
+        if (gemini.ctx.state === "suspended") gemini.ctx.resume();
+        return gemini.ctx;
+      }
+
+      // Browsers only allow sound after you've clicked or typed on the
+      // page; get the audio ready on the first such action.
+      ["pointerdown", "keydown"].forEach((type) =>
+        document.addEventListener(type, () => {
+          if (GEMINI_VOICES.length) audioContext();
+        }, { capture: true }),
+      );
+
+      function browserFallback(text) {
+        const fallback = femaleVoices()[0];
+        if (fallback) browserSay(text, fallback);
+      }
+
+      // Free keys get only a few Gemini speech requests per day. Once
+      // they're used up she speaks with the browser's voice until then.
+      function geminiResting() {
+        return Date.now() < gemini.restingUntil;
+      }
+
+      function noteGeminiResting(seconds) {
+        gemini.restingUntil = Date.now() + seconds * 1000;
+        const until = new Date(gemini.restingUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        const fallback = femaleVoices()[0];
+        const status = $("voice-status");
+        status.querySelector("i").className = "dot amber";
+        status.querySelector("b").textContent = "GEMINI VOICE LIMIT";
+        $("voice-select").title =
+          `Gemini's voice limit is reached until about ${until}. ` +
+          (fallback ? `Using ${fallback.name.replace(/^(Microsoft|Google)\s+/, "").split(" - ")[0]} until then.` : "");
+      }
+
+      function geminiSay(text, voice) {
+        if (geminiResting()) {
+          browserFallback(text);
+          return;
+        }
+        speechPending++;
+        gemini.queue.push({ text, voice });
+        pumpGemini();
+      }
+
+      function speechDone(count) {
+        speechPending = Math.max(0, speechPending - count);
+        if (!speechPending) setSpeakingState(false);
+      }
+
+      function playPcm(bytes) {
+        const ctx = audioContext();
+        const samples = bytes.length / 2;
+        const buffer = ctx.createBuffer(1, samples, SPEECH_RATE);
+        const channel = buffer.getChannelData(0);
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+        for (let i = 0; i < samples; i++) channel[i] = view.getInt16(i * 2, true) / 32768;
+
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        const startAt = Math.max(ctx.currentTime + 0.05, gemini.playhead);
+        source.start(startAt);
+        gemini.playhead = startAt + buffer.duration;
+        gemini.sources.add(source);
+        source.onended = () => gemini.sources.delete(source);
+        setSpeakingState(true);
+        return source;
+      }
+
+      async function pumpGemini() {
+        if (gemini.busy || !gemini.queue.length) return;
+        gemini.busy = true;
+        const run = gemini.run;
+
+        // Everything waiting (same voice) goes in one request.
+        const batch = [gemini.queue.shift()];
+        let length = batch[0].text.length;
+        while (
+          gemini.queue.length &&
+          gemini.queue[0].voice === batch[0].voice &&
+          length + gemini.queue[0].text.length < SPEECH_BATCH_CHARS
+        ) {
+          length += gemini.queue[0].text.length + 1;
+          batch.push(gemini.queue.shift());
+        }
+        const text = batch.map((item) => item.text).join(" ");
+
+        let last = null;
+        const controller = new AbortController();
+        gemini.controller = controller;
+
+        // Watchdog: a request that hangs must never silence her. No audio
+        // within FIRST_AUDIO_MS, or a stall in the middle, cancels it.
+        let watchdog = setTimeout(() => controller.abort(), FIRST_AUDIO_MS);
+        const stillAlive = () => {
+          clearTimeout(watchdog);
+          watchdog = setTimeout(() => controller.abort(), STALL_MS);
+        };
+
+        try {
+          const response = await fetch("/api/speak", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, voice: batch[0].voice }),
+            signal: controller.signal,
+          });
+          if (!response.ok || !response.body) {
+            const reason = await response.json().catch(() => ({}));
+            if (response.status === 429) noteGeminiResting(reason.retry_after || 3600);
+            throw new Error(reason.error || "speech failed (" + response.status + ")");
+          }
+
+          const reader = response.body.getReader();
+          let pending = new Uint8Array(0);
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (run !== gemini.run) return;
+            stillAlive();
+            if (value) {
+              const joined = new Uint8Array(pending.length + value.length);
+              joined.set(pending);
+              joined.set(value, pending.length);
+              pending = joined;
+            }
+            // Play in pieces of at least 0.1 s, always whole samples.
+            if (pending.length >= 4800 || (done && pending.length >= 2)) {
+              const usable = pending.length - (pending.length % 2);
+              last = playPcm(pending.subarray(0, usable));
+              pending = pending.slice(usable);
+            }
+            if (done) break;
+          }
+        } catch (error) {
+          if (run !== gemini.run) return;
+          console.warn("Gemini voice failed, using the browser's voice:", error);
+        } finally {
+          clearTimeout(watchdog);
+          if (run === gemini.run) gemini.busy = false;
+        }
+
+        if (run !== gemini.run) return;
+
+        if (last) {
+          last.addEventListener("ended", () => {
+            if (run === gemini.run) speechDone(batch.length);
+          });
+        } else {
+          // No audio: say it with the browser's own voice instead.
+          const fallback = femaleVoices()[0];
+          if (fallback) {
+            speechPending -= batch.length;
+            browserSay(text, fallback);
+          } else {
+            speechDone(batch.length);
+          }
+        }
+
+        // Limit reached: the rest of the queue goes to the browser's voice.
+        if (geminiResting()) {
+          const waiting = gemini.queue.splice(0);
+          speechPending = Math.max(0, speechPending - waiting.length);
+          waiting.forEach((item) => browserFallback(item.text));
+        }
+
+        pumpGemini();
+      }
+
+      function stopGemini() {
+        gemini.run++;
+        gemini.queue = [];
+        gemini.busy = false;
+        if (gemini.controller) gemini.controller.abort();
+        gemini.sources.forEach((source) => {
+          try { source.stop(); } catch (error) { /* already stopped */ }
+        });
+        gemini.sources.clear();
+        gemini.playhead = 0;
       }
 
       // Called with each streamed piece: speaks every finished sentence
@@ -1719,6 +1961,7 @@
         speechBuffer = "";
         speechPending = 0;
         if (synth) synth.cancel();
+        stopGemini();
         document.querySelector(".core-stage").classList.remove("speaking");
       }
 

@@ -3,3 +3,4 @@ python-dotenv>=1.0
 psutil>=5.9
 google-genai>=1.0
 pypdf>=6.0,<7
+pywebview>=6.2,<7

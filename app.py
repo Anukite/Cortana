@@ -1,9 +1,12 @@
 
 import json
+import time
 
 from flask import Flask, Response, render_template, request, jsonify
 
-from assistant.core import AssistantCore, ASSISTANT_NAME
+from assistant.core import (
+    AssistantCore, ASSISTANT_NAME, SPEECH_SAMPLE_RATE, SPEECH_VOICES, SpeechLimitReached,
+)
 from assistant.files import MAX_ATTACHED_FILES, UPLOADS_FOLDER
 from assistant.toolkit import ToolInputError
 from assistant.monitor import get_system_stats
@@ -71,7 +74,16 @@ def protect_local_server():
 
 @app.get("/")
 def home():
-    return render_template("index.html", assistant_name=ASSISTANT_NAME)
+    # Gemini voices are offered only when there's an API key to use them.
+    speech_voices = (
+        ",".join(f"{name}:{style}" for name, style in SPEECH_VOICES.items())
+        if core.can_speak() else ""
+    )
+    return render_template(
+        "index.html",
+        assistant_name=ASSISTANT_NAME,
+        speech_voices=speech_voices,
+    )
 
 
 # -------------------------
@@ -320,6 +332,72 @@ def transcribe():
         return jsonify({"error": "I couldn't turn that recording into text. Please try again."}), 502
 
     return jsonify({"text": text})
+
+
+MAX_SPEECH_CHARS = 2000   # one piece of a reply; the page sends it in parts
+
+
+@app.post("/api/speak")
+def speak():
+    """
+    A piece of a reply read aloud with a Gemini voice. The audio streams
+    back as it's made (raw 16-bit mono PCM), so she starts talking fast.
+    """
+
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("text") or "").strip()
+    voice = str(data.get("voice") or "")
+
+    if not text:
+        return jsonify({"error": "Nothing to say."}), 400
+
+    if len(text) > MAX_SPEECH_CHARS:
+        return jsonify({"error": "That's too much text to read at once."}), 400
+
+    if voice not in SPEECH_VOICES:
+        return jsonify({"error": "Unknown voice."}), 400
+
+    if not core.can_speak():
+        return jsonify({"error": "Gemini voices need the Gemini API key (see .env)."}), 503
+
+    # Get the first piece before answering, so a failure becomes a clear
+    # error (the page then falls back to the browser's voice).
+    chunks = core.speak_stream(text, voice)
+    try:
+        first = next(chunks)
+    except StopIteration:
+        activity.add("VOICE", "Gemini voice sent no audio; used the browser's voice")
+        return jsonify({"error": "No audio came back."}), 502
+    except SpeechLimitReached as limit:
+        retry_after = max(1, int(limit.until - time.time()))
+        if not getattr(speak, "limit_noted", False):
+            speak.limit_noted = True
+            activity.add("VOICE", "Gemini voice daily limit reached; using the browser's voice")
+        return jsonify({
+            "error": "Gemini's voice limit is reached for now.",
+            "retry_after": retry_after,
+        }), 429
+    except Exception as error:
+        app.logger.exception("Speech failed")
+        activity.add("VOICE", f"Gemini voice failed ({type(error).__name__}); used the browser's voice")
+        return jsonify({"error": "Speech failed."}), 502
+
+    def audio():
+        yield first
+        try:
+            yield from chunks
+        except Exception as error:
+            app.logger.exception("Speech stopped early")
+            activity.add("VOICE", f"Gemini voice stopped early ({type(error).__name__})")
+
+    return Response(
+        audio(),
+        mimetype="audio/l16",
+        headers={
+            "X-Sample-Rate": str(SPEECH_SAMPLE_RATE),
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.errorhandler(413)
