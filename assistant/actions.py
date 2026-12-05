@@ -325,7 +325,10 @@ class ActionStore:
         Returns (blocking, earlier):
         - blocking: an action that did or may have done the same thing,
           so the new call must not run:
-            - in the same task: completed, unknown, running or pending;
+            - in the same task: completed, unknown, running or pending,
+              or rejected or expired (an approval the user turned down
+              or let lapse is not asked for again, also not when the
+              task is continued; the user can ask for it anew);
             - anywhere in the chat: running or pending (it is happening
               or waiting for approval);
             - one of unknown_ids (this message's unknown outcomes).
@@ -343,7 +346,8 @@ class ActionStore:
                 SELECT * FROM tool_actions
                 WHERE tool = ?
                   AND (conversation_id IS ? OR (? IS NOT NULL AND task_id = ?))
-                  AND status IN ('completed', 'unknown', 'running', 'pending')
+                  AND status IN ('completed', 'unknown', 'running', 'pending',
+                                 'rejected', 'expired')
                 ORDER BY id DESC
                 """,
                 (tool, conversation_id, task_id, task_id)
@@ -362,7 +366,7 @@ class ActionStore:
             if (in_task or action["status"] in ("running", "pending")
                     or action["id"] in unknown_ids):
                 return action, None
-            if earlier is None:
+            if earlier is None and action["status"] in ("completed", "unknown"):
                 earlier = action
 
         return None, earlier

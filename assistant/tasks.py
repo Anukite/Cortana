@@ -25,6 +25,14 @@ States (and the only allowed changes, see TRANSITIONS):
 - "abandoned":        all its approvals were rejected or expired, or it
                       was left unfinished for ABANDON_AFTER
 "done" and "abandoned" are final.
+
+Continuing (only when the user asks for it, see choose_to_continue): an
+unfinished task ("interrupted", "ready" or "waiting_approval") goes back
+to "active" for one more message, and is finished again like any other
+when that answer ends. Nothing runs because a task is continued: the
+model is shown the action log and every new call passes the usual
+checks (approval, repeat check). The "remaining" list is never used to
+decide what to do.
 """
 
 import json
@@ -37,12 +45,15 @@ STATES = ("active", "waiting_approval", "interrupted", "ready", "done", "abandon
 
 TRANSITIONS = {
     "active": {"waiting_approval", "interrupted", "done"},
-    "waiting_approval": {"ready", "abandoned"},
-    "interrupted": {"abandoned"},
-    "ready": {"abandoned"},
+    "waiting_approval": {"ready", "abandoned", "active"},
+    "interrupted": {"abandoned", "active"},
+    "ready": {"abandoned", "active"},
     "done": set(),
     "abandoned": set(),
 }
+
+# Unfinished tasks the user can continue.
+RESUMABLE = ("interrupted", "ready", "waiting_approval")
 
 # Why an answer stopped early (stop_reason).
 STOP_REASONS = ("round_limit", "error", "timeout", "quota", "empty_reply", "stopped")
@@ -170,19 +181,22 @@ class TaskStore:
     def refresh(self, task_id):
         """
         After an approval was answered (approved, rejected or expired):
-        a task waiting for approvals moves on once none is left pending,
-        to "ready" if at least one was approved, else to "abandoned".
+        a task waiting for approvals moves on once none is left pending:
+        to "ready" (it can be continued) if at least one was approved or
+        its answer broke off before it finished (a stop_reason), else to
+        "abandoned" (it ended normally and the user turned everything down).
         """
 
         if task_id is None:
             return None
 
         with self.connect() as db:
-            row = db.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            row = db.execute("SELECT status, stop_reason FROM tasks WHERE id = ?", (task_id,)).fetchone()
             if row is not None and row["status"] == "waiting_approval":
                 if not self._count(db, task_id, "status = 'pending'"):
                     approved = self._count(db, task_id, "started_at IS NOT NULL")
-                    self._move(db, task_id, "ready" if approved else "abandoned", keep_reason=True)
+                    can_go_on = approved or row["stop_reason"] is not None
+                    self._move(db, task_id, "ready" if can_go_on else "abandoned", keep_reason=True)
 
         return self.get(task_id)
 
@@ -208,6 +222,23 @@ class TaskStore:
                 (json.dumps(cleaned, ensure_ascii=False), _now().isoformat(), task_id)
             )
         return cleaned
+
+    def resume(self, task_id):
+        """Continue an unfinished task (the user asked): back to "active".
+        False if it isn't unfinished any more (e.g. already continued)."""
+
+        with self.connect() as db:
+            return self._move(db, task_id, "active", keep_reason=True)
+
+    def recover_after_restart(self):
+        """At start-up no answer is running, so a task still "active" was
+        cut off when Cortana closed: record it as stopped right away (not
+        only after STALE_ACTIVE), so it can be continued."""
+
+        with self.connect() as db:
+            for row in db.execute("SELECT id FROM tasks WHERE status = 'active'").fetchall():
+                waiting = self._count(db, row["id"], "status = 'pending'")
+                self._move(db, row["id"], "waiting_approval" if waiting else "interrupted", "stopped")
 
     def expire_old(self):
         """Tasks left behind: an "active" one whose answer stopped running
@@ -328,6 +359,56 @@ class TaskStore:
                 (conversation_id,)
             ).fetchone()
         return self.get(row["id"]) if row else None
+
+    def unfinished(self, conversation_id):
+        """This chat's tasks that can be continued, newest first (never
+        another chat's)."""
+
+        self.expire_old()
+        marks = ",".join("?" * len(RESUMABLE))
+        with self.connect() as db:
+            rows = db.execute(
+                f"""
+                SELECT * FROM tasks
+                WHERE conversation_id IS ? AND status IN ({marks})
+                ORDER BY id DESC
+                """,
+                (conversation_id, *RESUMABLE)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def choose_to_continue(self, conversation_id, number=None):
+        """
+        Which task "continue" means, in this chat only. Returns
+        {"kind": ..., "task": ..., "tasks": [...]}:
+        - "task":      continue this one: the task with that number, or
+                       the only unfinished one, or the newest unfinished
+                       one if it is also the chat's newest task (the one
+                       that just stopped)
+        - "ask":       several unfinished tasks and the newest task of the
+                       chat is finished: which one is meant is unclear
+        - "not_found": a number was given that is no unfinished task here
+        - "none":      nothing in this chat to continue
+        """
+
+        tasks = self.unfinished(conversation_id)
+
+        if number is not None:
+            match = [t for t in tasks if t["id"] == number]
+            return {"kind": "task" if match else "not_found",
+                    "task": match[0] if match else None, "tasks": tasks}
+
+        if not tasks:
+            return {"kind": "none", "task": None, "tasks": []}
+
+        with self.connect() as db:
+            newest = db.execute(
+                "SELECT MAX(id) FROM tasks WHERE conversation_id IS ?", (conversation_id,)
+            ).fetchone()[0]
+
+        if len(tasks) == 1 or tasks[0]["id"] == newest:
+            return {"kind": "task", "task": tasks[0], "tasks": tasks}
+        return {"kind": "ask", "task": None, "tasks": tasks}
 
     def for_conversation(self, conversation_id, limit=20):
         with self.connect() as db:

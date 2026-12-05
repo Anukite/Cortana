@@ -225,7 +225,8 @@ done = ask("Follow the chain.", chat, [[call("list_files", {"path": "notes"})]] 
 task = task_of(done)
 check("the round limit: 'interrupted', reason 'round_limit' (limit unchanged)",
       task["status"] == "interrupted" and task["stop_reason"] == "round_limit"
-      and len(task["steps"]) == core_module.MAX_TOOL_ROUNDS and done["reply"] == core_module.TOOL_LIMIT_REPLY)
+      and len(task["steps"]) == core_module.MAX_TOOL_ROUNDS
+      and done["reply"].startswith("I was interrupted because I reached the limit of tool steps"))
 
 chat = new_chat()
 done = ask("Write it and stop.", chat, [

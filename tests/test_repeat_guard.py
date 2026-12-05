@@ -285,7 +285,11 @@ pending = actions(done)[1]
 j.reject_action(pending["id"])
 task = pending["task_id"]
 _, again = run("open_app", {"name": "Spotify"}, chat, task)
-check("a rejected action doesn't block asking for it again", again["status"] != "invalid")
+check("a rejected approval is not asked for again in the same task",
+      again["status"] == "invalid" and "rejected it" in again["result"]["error"])
+_, anew = run("open_app", {"name": "Spotify"}, chat, j.tasks.create(chat, "Open Spotify after all"))
+check("the user can ask for it anew in a new message",
+      anew["status"] == "completed")
 check("power still needs approval", run("power", {"action": "sleep"}, new_chat(), None)[1]["status"] == "pending")
 check("the round limit is unchanged", core_module.MAX_TOOL_ROUNDS == 6)
 
