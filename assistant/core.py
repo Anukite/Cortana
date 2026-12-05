@@ -2,7 +2,9 @@
 import base64
 import os
 import json
+import queue
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -209,12 +211,19 @@ TOOL_LIMIT_REPLY = (
     "for this request. Please try a simpler request."
 )
 EMPTY_REPLY = "I couldn't produce a response."
+TIMEOUT_REPLY = (
+    "Gemini didn't answer in time, so I stopped waiting. "
+    "Please try again in a moment."
+)
+# The time the limit should reset is added at the end.
+QUOTA_REPLY_START = "My Gemini daily limit is used up, so I can't answer right now."
 
 STATUS_REPLIES = {
     NOT_CONFIGURED_REPLY,
     REQUEST_FAILED_REPLY,
     TOOL_LIMIT_REPLY,
-    EMPTY_REPLY
+    EMPTY_REPLY,
+    TIMEOUT_REPLY
 }
 
 # Older versions saved status replies with different wording; these
@@ -223,8 +232,63 @@ LEGACY_STATUS_PREFIXES = (
     "I encountered a problem",
     "I'm online, but my",
     "I reached the maximum number of tool operations",
-    "I couldn't produce a response"
+    "I couldn't produce a response",
+    QUOTA_REPLY_START
 )
+
+# ---- Gemini request limits ----
+# There is one retry layer: AssistantCore's (_recovery_decision). The SDK
+# is told never to retry (HttpRetryOptions(attempts=1)) and never to
+# resume a broken stream on its own (automatic_continuation=False).
+#
+# The longest wait for an answer to start, and for each further piece of
+# a streamed answer. The HTTP library gets the same limit for every
+# read, so an abandoned request is closed by then at the latest.
+REQUEST_TIMEOUT_SECONDS = 30
+# All attempts and pauses of one request together (one round of a reply):
+# no new attempt starts after this. Once an answer is streaming, it may
+# finish (with at most REQUEST_TIMEOUT_SECONDS between pieces).
+ROUND_TIMEOUT_SECONDS = 45
+# Google stops a single answer that runs longer than this in total. Without
+# it the SDK would send the 30 s request timeout, which could cut off a long
+# but healthy streamed answer.
+SERVER_TIMEOUT_SECONDS = 120
+# Attempts per model: the main model may be briefly overloaded (quick
+# 503s); the fallback model is tried once, because its daily quota is small.
+MAIN_MODEL_ATTEMPTS = 3
+FALLBACK_MODEL_ATTEMPTS = 1
+
+
+class GeminiTimeout(TimeoutError):
+    """Gemini didn't start answering (or stalled) within the time limit."""
+
+
+class RoundTimeout(TimeoutError):
+    """All attempts for one request together took too long."""
+
+
+def is_timeout(error):
+    """A request that ran out of time (ours, Python's or the HTTP library's)."""
+    return isinstance(error, TimeoutError) or any(
+        cls.__name__.endswith("Timeout") or cls.__name__ == "TimeoutException"
+        for cls in type(error).__mro__
+    )
+
+
+def chat_http_options(base_url=None, timeout_seconds=REQUEST_TIMEOUT_SECONDS):
+    """HTTP settings for the Gemini chat client (see the limits above).
+    The timeout applies to every wait for data (connecting, and each read
+    of a streamed answer), not to the whole answer."""
+    return types.HttpOptions(
+        base_url=base_url,
+        timeout=int(timeout_seconds * 1000),
+        headers={"X-Server-Timeout": str(SERVER_TIMEOUT_SECONDS)},
+        retry_options=types.HttpRetryOptions(attempts=1),
+    )
+
+
+def make_chat_client(api_key, base_url=None, timeout_seconds=REQUEST_TIMEOUT_SECONDS):
+    return genai.Client(api_key=api_key, http_options=chat_http_options(base_url, timeout_seconds))
 
 
 def is_status_reply(item):
@@ -552,6 +616,45 @@ def retry_after_seconds(error):
     return 3600
 
 
+INTERRUPTED_LIST_ITEMS = 8
+
+
+def interrupted_reply(reason, actions):
+    """
+    The reply for a message whose request broke off after tools had
+    already run or asked for approval: what happened, so that it is
+    neither lost nor done twice. None if no tool did anything yet.
+    """
+
+    actions = [a for a in actions if a]
+
+    def listed(status, with_id=False):
+        items = [
+            a["summary"] + (f" (#{a['id']})" if with_id else "")
+            for a in actions if a["status"] == status
+        ]
+        if len(items) > INTERRUPTED_LIST_ITEMS:
+            items = items[:INTERRUPTED_LIST_ITEMS] + [f"{len(items) - INTERRUPTED_LIST_ITEMS} more"]
+        return "; ".join(items)
+
+    done_items = listed("completed")
+    unsure = listed("unknown", with_id=True)
+    waiting = listed("pending", with_id=True)
+
+    if not (done_items or unsure or waiting):
+        return None
+
+    lines = [f"I was interrupted because {reason}."]
+    if done_items:
+        lines.append(f"Already done: {done_items}.")
+    if unsure:
+        lines.append(f"Not sure whether this happened, so check before repeating it: {unsure}.")
+    if waiting:
+        lines.append(f"Still waiting for your approval: {waiting}.")
+    lines.append("Say 'continue' if you want me to pick up from there.")
+    return " ".join(lines)
+
+
 class AssistantCore:
 
     def __init__(self):
@@ -566,9 +669,14 @@ class AssistantCore:
         ).strip()
 
         self.client = (
-            genai.Client(api_key=self.api_key)
+            make_chat_client(self.api_key)
             if self.api_key else None
         )
+
+        # The request limits, per instance so tests can shorten them.
+        self.request_timeout = REQUEST_TIMEOUT_SECONDS
+        self.round_timeout = ROUND_TIMEOUT_SECONDS
+        self.clock = time.monotonic
 
         # Speech uses Gemini's newer Interactions API (v1beta), so it gets
         # its own client, made on first use.
@@ -657,13 +765,55 @@ class AssistantCore:
         else:
             print(f"First model failed. Switching to: {model_name}")
 
-    def _recovery_decision(self, error, model_name, attempt, task_name):
+    def _quota_reset_time(self):
+        """When the first used-up model should work again (local HH:MM),
+        or None if some model isn't resting."""
+        now = time.time()
+        models = self._models_to_try()
+        until = [self.model_resting_until.get(m, 0) for m in models]
+        if not models or any(u <= now for u in until):
+            return None
+        return datetime.fromtimestamp(min(until)).strftime("%H:%M")
+
+    def _failure_reply(self, error):
+        """The status reply for a request that failed."""
+        reset = self._quota_reset_time()
+        if reset:
+            return f"{QUOTA_REPLY_START} Google expects it to reset around {reset}."
+        if is_timeout(error):
+            return TIMEOUT_REPLY
+        return REQUEST_FAILED_REPLY
+
+    def _why_stopped(self, error):
+        """The same, in a few words, for a reply that reports progress."""
+        reset = self._quota_reset_time()
+        if reset:
+            return f"my Gemini daily limit is used up until about {reset}"
+        if is_timeout(error):
+            return "Gemini didn't answer in time"
+        return "of an error; the details are in my log file"
+
+    def _attempts_for(self, model_index):
+        return MAIN_MODEL_ATTEMPTS if model_index == 0 else FALLBACK_MODEL_ATTEMPTS
+
+    def _recovery_decision(self, error, model_name, attempt, task_name,
+                           attempts=MAIN_MODEL_ATTEMPTS, deadline=None):
         """
-        What to do after a failed attempt:
+        What to do after a failed attempt (this is the only retry layer):
         - "raise":      give up now (bad key or permission)
         - "next_model": this model won't work; try the fallback model
         - "retry":      temporary problem; waited, try the same model again
+
+        Retrying a model request is always safe: it has no side effects
+        (tools run only after an answer arrived). Nothing here ever runs a
+        tool again.
         """
+
+        if is_timeout(error):
+            # It already used up a long wait; another one on the same
+            # model would only add to it.
+            print(f"{model_name} didn't answer in time during {task_name}.")
+            return "next_model"
 
         kind = self.classify_api_error(error)
 
@@ -680,28 +830,50 @@ class AssistantCore:
             print(f"{model_name} used up its daily limit; using the other model until it resets.")
             return "next_model"
 
-        if attempt < 2:
+        if attempt + 1 < attempts:
             # 1s, then 2s, kept short so the user isn't left waiting.
             wait_seconds = 2 ** attempt
+            if deadline is not None and self.clock() + wait_seconds >= deadline:
+                print(f"{model_name} unavailable and no time left to retry during {task_name}.")
+                return "next_model"
             print(
                 f"{model_name} temporarily unavailable during {task_name}. "
-                f"Retry {attempt + 1}/2 in {wait_seconds} seconds."
+                f"Retry {attempt + 1}/{attempts - 1} in {wait_seconds} seconds."
             )
             time.sleep(wait_seconds)
             return "retry"
 
-        print(f"{model_name} failed after 3 attempts.")
+        print(f"{model_name} failed after {attempts} attempt{'s' if attempts > 1 else ''}.")
         return "next_model"
 
+    def _time_left(self, deadline, last_error, task_name):
+        """Seconds left for the next attempt; RoundTimeout if none."""
+        left = deadline - self.clock()
+        if left <= 0:
+            print(f"Gave up on {task_name}: no answer within {self.round_timeout} seconds.")
+            raise RoundTimeout(
+                f"No answer within {self.round_timeout} seconds."
+            ) from last_error
+        return left
+
     def generate_with_recovery(self, contents, config, task_name):
+        """
+        One answer in a single piece. The HTTP request itself is limited to
+        REQUEST_TIMEOUT_SECONDS of waiting, and no new attempt starts after
+        the round limit.
+        """
 
         last_error = None
+        deadline = self.clock() + self.round_timeout
 
         for model_index, model_name in enumerate(self._models_to_try()):
 
             self._log_model_choice(model_index, model_name)
+            attempts = self._attempts_for(model_index)
 
-            for attempt in range(3):
+            for attempt in range(attempts):
+
+                self._time_left(deadline, last_error, task_name)
 
                 try:
                     response = self.client.models.generate_content(
@@ -715,7 +887,7 @@ class AssistantCore:
                 except Exception as error:
                     last_error = error
                     decision = self._recovery_decision(
-                        error, model_name, attempt, task_name
+                        error, model_name, attempt, task_name, attempts, deadline
                     )
                     if decision == "raise":
                         raise
@@ -723,6 +895,65 @@ class AssistantCore:
                         break
 
         raise last_error
+
+    def _watched_stream(self, model_name, contents, config, first_wait):
+        """
+        The model's streamed answer, with time limits the SDK can't give:
+        GeminiTimeout if the first piece doesn't come within first_wait
+        seconds, or a later one within self.request_timeout.
+
+        The request runs on a helper thread. When the answer is finished,
+        broken off or abandoned (time limit, or the caller stopped
+        reading), the helper closes the stream, which closes the HTTP
+        response. A helper waiting on a silent connection notices within
+        the HTTP read timeout (REQUEST_TIMEOUT_SECONDS) and then closes it.
+        """
+
+        pieces = queue.Queue()
+        abandoned = threading.Event()
+
+        def pump():
+            stream = None
+            try:
+                stream = self.client.models.generate_content_stream(
+                    model=model_name, contents=contents, config=config
+                )
+                for chunk in stream:
+                    if abandoned.is_set():
+                        return
+                    pieces.put(("chunk", chunk))
+                pieces.put(("end", None))
+            except BaseException as error:  # handed to the caller
+                pieces.put(("error", error))
+            finally:
+                close = getattr(stream, "close", None)
+                if close is not None:
+                    try:
+                        close()
+                    except Exception:
+                        pass
+
+        helper = threading.Thread(target=pump, name="gemini-stream", daemon=True)
+        helper.start()
+
+        wait = first_wait
+        try:
+            while True:
+                try:
+                    kind, value = pieces.get(timeout=max(wait, 0))
+                except queue.Empty:
+                    raise GeminiTimeout(
+                        f"{model_name} sent nothing for {wait:.0f} seconds."
+                    ) from None
+                if kind == "chunk":
+                    yield value
+                    wait = self.request_timeout
+                elif kind == "end":
+                    return
+                else:
+                    raise value
+        finally:
+            abandoned.set()
 
     def stream_with_recovery(self, contents, config, task_name):
         """
@@ -732,23 +963,28 @@ class AssistantCore:
         Retries and the fallback model are only possible BEFORE the first
         piece arrives: once the user has seen part of an answer, a retry
         would show a different answer, so a later error is raised instead.
+        Before the first piece, each attempt waits at most
+        self.request_timeout seconds, and all attempts together at most
+        self.round_timeout.
         """
 
         last_error = None
+        deadline = self.clock() + self.round_timeout
 
         for model_index, model_name in enumerate(self._models_to_try()):
 
             self._log_model_choice(model_index, model_name)
+            attempts = self._attempts_for(model_index)
 
-            for attempt in range(3):
+            for attempt in range(attempts):
 
+                left = self._time_left(deadline, last_error, task_name)
                 started = False
 
                 try:
-                    for chunk in self.client.models.generate_content_stream(
-                        model=model_name,
-                        contents=contents,
-                        config=config
+                    for chunk in self._watched_stream(
+                        model_name, contents, config,
+                        first_wait=min(self.request_timeout, left)
                     ):
                         if not started:
                             started = True
@@ -761,7 +997,7 @@ class AssistantCore:
                         raise
                     last_error = error
                     decision = self._recovery_decision(
-                        error, model_name, attempt, task_name
+                        error, model_name, attempt, task_name, attempts, deadline
                     )
                     if decision == "raise":
                         raise
@@ -798,12 +1034,15 @@ class AssistantCore:
     # TOOL EXECUTION
     # -------------------------
 
-    def run_tool_call(self, name, arguments, conversation_id=None):
+    def run_tool_call(self, name, arguments, conversation_id=None, unknown_ids=()):
         """
         Handle one tool call from the model. Every call is logged.
 
         - Unknown tool or bad arguments: refused with a clear error the
           model can correct.
+        - The same call as one that may already have happened (still
+          running, or one of unknown_ids, this message's actions with an
+          unknown outcome): refused, never run twice.
         - "read" tools: run immediately.
         - "write"/"external" tools: NOT run. A pending action is created
           for the user to approve in the interface.
@@ -838,6 +1077,29 @@ class AssistantCore:
 
         summary = tool.describe(arguments)
 
+        if tool.risk != "read":
+            earlier = self.actions.unfinished_same_call(
+                conversation_id, name, arguments, unknown_ids
+            )
+            if earlier is not None:
+                state = (
+                    "is still running" if earlier["status"] == "running"
+                    else "may already have happened (its outcome is unknown)"
+                )
+                result = {
+                    "error": (
+                        f"Not repeated: the same action #{earlier['id']} {state}. "
+                        "Don't call it again. Check whether it happened (for "
+                        "example with list_files or list_reminders) or ask the user."
+                    ),
+                    "outcome": "not_repeated",
+                }
+                action_id = self.actions.log(
+                    name, tool.risk, arguments, summary, "invalid", result,
+                    conversation_id
+                )
+                return result, self.actions.get(action_id)
+
         if tool.needs_approval:
             action_id = self.actions.log(
                 name, tool.risk, arguments, summary, "pending",
@@ -866,6 +1128,16 @@ class AssistantCore:
         return result, self.actions.get(action_id)
 
     def _execute(self, tool, arguments):
+        """
+        Run a tool once. Returns (result, status):
+        - "completed": it worked.
+        - "failed": it did nothing. Either a ToolInputError (tools raise
+          it from their own checks, before changing anything, e.g. a
+          wrong URL scheme or a missing file), or a read-only tool broke.
+        - "unknown": a tool that changes something broke off with any
+          other error after it was started: it may or may not have
+          happened, so it must not be run again blindly.
+        """
 
         try:
             result = tool.function(**arguments)
@@ -877,9 +1149,18 @@ class AssistantCore:
 
         except Exception as error:
             print(f"Tool execution failed ({tool.name}): {error}")
+            if tool.risk == "read":
+                return {
+                    "error": f"The tool {tool.name} failed while running."
+                }, "failed"
             return {
-                "error": f"The tool {tool.name} failed while running."
-            }, "failed"
+                "error": (
+                    f"The tool {tool.name} broke off while running, so it is "
+                    "not known whether it happened. Don't run it again; check "
+                    "first or tell the user."
+                ),
+                "outcome": "unknown",
+            }, "unknown"
 
     def approve_action(self, action_id):
         """
@@ -908,11 +1189,10 @@ class AssistantCore:
 
         self.actions.finish(action_id, status, result)
 
-        outcome = (
-            "was approved by the user and completed"
-            if status == "completed"
-            else "was approved by the user but failed"
-        )
+        outcome = {
+            "completed": "was approved by the user and completed",
+            "unknown": "was approved by the user, but it is not known whether it happened",
+        }.get(status, "was approved by the user but failed")
         self.memory.add(
             "assistant",
             f"[Action #{action_id} {outcome}: {action['summary']}. "
@@ -1406,6 +1686,7 @@ class AssistantCore:
         """
 
         turn_actions = []
+        unknown_this_turn = []  # ids of actions that may or may not have happened
         turn_tools = []  # (name, arguments, result) for tool_notes
         spoken = []
         attached_bytes = 0
@@ -1484,7 +1765,10 @@ class AssistantCore:
                 function_calling_config=types.FunctionCallingConfig(
                     mode="AUTO"
                 )
-            )
+            ),
+            # A broken stream is not resumed by the SDK behind our back:
+            # stream_with_recovery is the only retry layer.
+            automatic_continuation=False
         )
 
         try:
@@ -1530,9 +1814,12 @@ class AssistantCore:
                     }
 
                     result, action = self.run_tool_call(
-                        call.name, arguments, conversation_id
+                        call.name, arguments, conversation_id,
+                        unknown_ids=unknown_this_turn
                     )
                     turn_actions.append(action)
+                    if action and action["status"] == "unknown":
+                        unknown_this_turn.append(action["id"])
 
                     yield {"type": "action", "action": action}
 
@@ -1571,7 +1858,17 @@ class AssistantCore:
 
         except Exception as error:
             print(f"{ASSISTANT_NAME} request failed: {error}")
-            yield done({"reply": REQUEST_FAILED_REPLY, "configured": True}, True)
+            progress = interrupted_reply(self._why_stopped(error), turn_actions)
+            if progress:
+                # Tools already ran or are waiting for approval: keep a
+                # record of it, so neither the user nor the model loses
+                # track of what happened (and nothing is done twice).
+                self.memory.add("user", user_text, conversation_id)
+                self.memory.add("assistant", progress, conversation_id,
+                                tool_notes=tool_notes(turn_tools))
+                yield done({"reply": progress, "configured": True}, True)
+                return
+            yield done({"reply": self._failure_reply(error), "configured": True}, True)
             return
 
         reply = "".join(spoken).strip()

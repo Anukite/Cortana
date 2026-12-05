@@ -406,6 +406,10 @@
         border-left-color: #b25a66;
       }
 
+      .action-card.resolved.unknown {
+        border-left-color: #e0a845;
+      }
+
       .action-label {
         color: #e0a845;
         font-size: 11px;
@@ -795,7 +799,8 @@
       .status-tag.completed {
         color: #5fd19f;
       }
-      .status-tag.pending {
+      .status-tag.pending,
+      .status-tag.unknown {
         color: #e0a845;
       }
       .status-tag.failed,
@@ -4036,6 +4041,7 @@
         expired: "Expired — nothing was done",
         running: "Running...",
         invalid: "Invalid request — nothing was done",
+        unknown: "? Unknown — it broke off; check whether it happened",
       };
 
       // Long or multi-line values (like a note's text) are shown in a

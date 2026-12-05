@@ -12,6 +12,9 @@ Status values:
 - "running":    approved, currently executing
 - "rejected":   the user said no
 - "expired":    nobody answered in time; can no longer be approved
+- "unknown":    it may or may not have happened (it broke off after it
+                started, or Cortana stopped while it was running); never
+                run again automatically
 """
 
 import json
@@ -25,6 +28,18 @@ from assistant import memory as memory_module
 APPROVAL_WINDOW = timedelta(minutes=15)
 
 MAX_STORED_RESULT_CHARS = 10000
+
+# An approved action still "running" after this long was cut off (Cortana
+# closed or crashed while it ran): whether it happened is unknown.
+STALE_RUNNING = timedelta(minutes=10)
+
+STALE_RUNNING_RESULT = {
+    "error": (
+        "Cortana stopped while this was running, so it is not known "
+        "whether it happened. Check before trying it again."
+    ),
+    "outcome": "unknown",
+}
 
 
 def _now():
@@ -87,6 +102,13 @@ class ActionStore:
                     "ALTER TABLE tool_actions ADD COLUMN conversation_id INTEGER"
                 )
 
+            # When an approved action started running (to notice one that
+            # was cut off). Empty for older actions.
+            if "started_at" not in columns:
+                db.execute(
+                    "ALTER TABLE tool_actions ADD COLUMN started_at TEXT"
+                )
+
     @staticmethod
     def _row(row):
         if row is None:
@@ -142,6 +164,7 @@ class ActionStore:
     def expire_old(self):
 
         cutoff = (_now() - APPROVAL_WINDOW).isoformat()
+        stale = (_now() - STALE_RUNNING).isoformat()
 
         with self.connect() as db:
             db.execute(
@@ -151,6 +174,16 @@ class ActionStore:
                 WHERE status = 'pending' AND created_at < ?
                 """,
                 (_now().isoformat(), cutoff)
+            )
+            # Never run again: it may have happened.
+            db.execute(
+                """
+                UPDATE tool_actions
+                SET status = 'unknown', resolved_at = ?, result = ?
+                WHERE status = 'running'
+                  AND COALESCE(started_at, created_at) < ?
+                """,
+                (_now().isoformat(), _to_json(STALE_RUNNING_RESULT), stale)
             )
 
     def claim_for_approval(self, action_id):
@@ -168,10 +201,10 @@ class ActionStore:
             cursor = db.execute(
                 """
                 UPDATE tool_actions
-                SET status = 'running'
+                SET status = 'running', started_at = ?
                 WHERE id = ? AND status = 'pending'
                 """,
-                (action_id,)
+                (_now().isoformat(), action_id)
             )
 
             claimed = cursor.rowcount == 1
@@ -246,6 +279,35 @@ class ActionStore:
             ).fetchall()
 
         return [self._row(row) for row in rows]
+
+    def unfinished_same_call(self, conversation_id, tool, arguments, unknown_ids=()):
+        """
+        An earlier identical call (same chat, tool and arguments) that may
+        already have happened: one still running, or one of unknown_ids
+        whose outcome is unknown. Returns that action or None.
+        """
+
+        unknown_ids = [int(i) for i in unknown_ids]
+        marks = ",".join("?" * len(unknown_ids))
+        also_unknown = f"OR (status = 'unknown' AND id IN ({marks}))" if unknown_ids else ""
+
+        with self.connect() as db:
+            rows = db.execute(
+                f"""
+                SELECT * FROM tool_actions
+                WHERE tool = ? AND conversation_id IS ?
+                  AND (status = 'running' {also_unknown})
+                ORDER BY id DESC
+                """,
+                (tool, conversation_id, *unknown_ids)
+            ).fetchall()
+
+        for row in rows:
+            action = self._row(row)
+            if action["arguments"] == arguments:
+                return action
+
+        return None
 
     def recent(self, limit=50):
 
