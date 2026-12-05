@@ -8,6 +8,7 @@ from assistant.core import (
     AssistantCore, ASSISTANT_NAME, SPEECH_SAMPLE_RATE, SPEECH_VOICES, SpeechLimitReached,
 )
 from assistant.files import MAX_ATTACHED_FILES, UPLOADS_FOLDER
+from assistant.local_voice import LocalVoice, LOCAL_VOICES, LOCAL_VOICE_STYLES, LOCAL_SAMPLE_RATE
 from assistant.toolkit import ToolInputError
 from assistant.monitor import get_system_stats
 from assistant.activity import ActivityLog
@@ -19,6 +20,7 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
 
 core = AssistantCore()
+local_voice = LocalVoice()   # Kokoro on this PC (setup_local_voice.ps1)
 activity = ActivityLog()
 
 activity.add("SYSTEM", f"{ASSISTANT_NAME} interface initialized")
@@ -79,10 +81,17 @@ def home():
         ",".join(f"{name}:{style}" for name, style in SPEECH_VOICES.items())
         if core.can_speak() else ""
     )
+    # The local voice is offered once it's set up; loading it now means
+    # her first spoken reply doesn't wait for it.
+    local_voices = ""
+    if local_voice.available():
+        local_voices = ",".join(f"{name}:{LOCAL_VOICE_STYLES[name]}" for name in LOCAL_VOICES)
+        local_voice.warm_up()
     return render_template(
         "index.html",
         assistant_name=ASSISTANT_NAME,
         speech_voices=speech_voices,
+        local_voices=local_voices,
         # Opened by the desktop app (desktop.py): a few app-only styles.
         desktop_app=request.args.get("app") == "desktop",
     )
@@ -342,8 +351,9 @@ MAX_SPEECH_CHARS = 2000   # one piece of a reply; the page sends it in parts
 @app.post("/api/speak")
 def speak():
     """
-    A piece of a reply read aloud with a Gemini voice. The audio streams
-    back as it's made (raw 16-bit mono PCM), so she starts talking fast.
+    A piece of a reply read aloud with a Gemini voice or the local voice
+    (Heart). The audio streams back as it's made (raw 16-bit mono PCM),
+    so she starts talking fast.
     """
 
     data = request.get_json(silent=True) or {}
@@ -355,6 +365,9 @@ def speak():
 
     if len(text) > MAX_SPEECH_CHARS:
         return jsonify({"error": "That's too much text to read at once."}), 400
+
+    if voice in LOCAL_VOICES:
+        return speak_locally(text, voice)
 
     if voice not in SPEECH_VOICES:
         return jsonify({"error": "Unknown voice."}), 400
@@ -384,19 +397,42 @@ def speak():
         activity.add("VOICE", f"Gemini voice failed ({type(error).__name__}); used the browser's voice")
         return jsonify({"error": "Speech failed."}), 502
 
+    return stream_audio(first, chunks, SPEECH_SAMPLE_RATE, "Gemini voice")
+
+
+def speak_locally(text, voice):
+    if not local_voice.available():
+        return jsonify({"error": "The local voice isn't set up (run setup_local_voice.ps1)."}), 503
+
+    chunks = local_voice.speak_stream(text, voice)
+    try:
+        first = next(chunks)
+    except StopIteration:
+        return jsonify({"error": "No audio came back."}), 502
+    except Exception as error:
+        app.logger.exception("Local voice failed")
+        activity.add("VOICE", f"Local voice failed ({type(error).__name__}); used the browser's voice")
+        return jsonify({"error": "Speech failed."}), 502
+
+    return stream_audio(first, chunks, LOCAL_SAMPLE_RATE, "Local voice")
+
+
+def stream_audio(first, chunks, sample_rate, label):
     def audio():
         yield first
         try:
             yield from chunks
         except Exception as error:
             app.logger.exception("Speech stopped early")
-            activity.add("VOICE", f"Gemini voice stopped early ({type(error).__name__})")
+            activity.add("VOICE", f"{label} stopped early ({type(error).__name__})")
+        finally:
+            chunks.close()   # stopped listening: lets the voice finish cleanly
 
     return Response(
         audio(),
         mimetype="audio/l16",
         headers={
-            "X-Sample-Rate": str(SPEECH_SAMPLE_RATE),
+            "X-Sample-Rate": str(sample_rate),
             "Cache-Control": "no-store",
         },
     )

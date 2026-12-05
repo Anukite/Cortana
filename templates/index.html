@@ -726,6 +726,7 @@
   <body
     data-assistant-name="{{ assistant_name }}"
     data-speech-voices="{{ speech_voices }}"
+    data-local-voices="{{ local_voices }}"
   >
     <div class="hud-backdrop" aria-hidden="true"></div>
     <canvas id="hud-particles" aria-hidden="true"></canvas>
@@ -1606,6 +1607,25 @@
           const [voice, style] = entry.split(":");
           return { name: "gemini:" + voice, gemini: voice, style, lang: "*", localService: false };
         });
+
+      // The voice that runs on this PC (Kokoro; no internet, no daily
+      // limit), offered once it's set up: "Heart:Warm". It plays the same
+      // way as Gemini's voices, and takes over when they can't speak.
+      const LOCAL_VOICES = (document.body.dataset.localVoices || "")
+        .split(",")
+        .filter(Boolean)
+        .map((entry) => {
+          const [voice, style] = entry.split(":");
+          return { name: "local:" + voice, gemini: voice, local: true, style, lang: "*", localService: true };
+        });
+      const LOCAL_NAMES = new Set(LOCAL_VOICES.map((v) => v.gemini));
+
+      // Heart was picked to be her voice: switch to it the first time
+      // it's available. Choosing another voice afterwards sticks.
+      if (LOCAL_VOICES.length && !localStorage.getItem("cortana.voice.localOffered")) {
+        localStorage.setItem("cortana.voice.localOffered", "yes");
+        localStorage.setItem(VOICE_SETTINGS.voice, LOCAL_VOICES[0].name);
+      }
       let speakReplies = localStorage.getItem(VOICE_SETTINGS.speak) === "on";
       let speechBuffer = "";
       let speechPending = 0;
@@ -1642,7 +1662,7 @@
 
       function renderVoiceOptions() {
         const browserVoices = femaleVoices();
-        voiceList = GEMINI_VOICES.concat(browserVoices);
+        voiceList = LOCAL_VOICES.concat(GEMINI_VOICES, browserVoices);
 
         const select = $("voice-select");
         select.replaceChildren();
@@ -1673,6 +1693,7 @@
           select.append(group);
         }
 
+        addGroup("On this PC (natural, no limit)", LOCAL_VOICES, (v) => `${v.gemini} · ${v.style}`);
         addGroup("Gemini (natural)", GEMINI_VOICES, (v) => `${v.gemini} · ${v.style}`);
         addGroup("This browser", browserVoices, (v) =>
           v.name.replace(/^(Microsoft|Google)\s+/, "").replace(/\s*-\s*[^-]*\([^)]*\)$/, "") +
@@ -1737,7 +1758,10 @@
         const voice = currentVoice();
         if (!spoken || !voice) return;
 
-        if (voice.gemini) geminiSay(spoken, voice.gemini);
+        // A piece that ended at a line break (a paragraph, a heading, a
+        // quote's "— Author") keeps that break, so she pauses there.
+        const lineEnd = /\n\s*$/.test(text);
+        if (voice.gemini) geminiSay(spoken, voice.gemini, lineEnd);
         else browserSay(spoken, voice);
       }
 
@@ -1796,13 +1820,25 @@
       // page; get the audio ready on the first such action.
       ["pointerdown", "keydown"].forEach((type) =>
         document.addEventListener(type, () => {
-          if (GEMINI_VOICES.length) audioContext();
+          if (GEMINI_VOICES.length || LOCAL_VOICES.length) audioContext();
         }, { capture: true }),
       );
 
-      function browserFallback(text) {
+      // When a Gemini voice can't speak: the local voice if there is one,
+      // otherwise the browser's own.
+      function browserFallback(text, lineEnd = false) {
+        if (LOCAL_VOICES.length) {
+          geminiSay(text, LOCAL_VOICES[0].gemini, lineEnd);
+          return;
+        }
         const fallback = femaleVoices()[0];
         if (fallback) browserSay(text, fallback);
+      }
+
+      function fallbackName() {
+        if (LOCAL_VOICES.length) return LOCAL_VOICES[0].gemini;
+        const fallback = femaleVoices()[0];
+        return fallback ? fallback.name.replace(/^(Microsoft|Google)\s+/, "").split(" - ")[0] : "";
       }
 
       // Free keys get only a few Gemini speech requests per day. Once
@@ -1814,22 +1850,22 @@
       function noteGeminiResting(seconds) {
         gemini.restingUntil = Date.now() + seconds * 1000;
         const until = new Date(gemini.restingUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        const fallback = femaleVoices()[0];
+        const fallback = fallbackName();
         const status = $("voice-status");
         status.querySelector("i").className = "dot amber";
         status.querySelector("b").textContent = "GEMINI VOICE LIMIT";
         $("voice-select").title =
           `Gemini's voice limit is reached until about ${until}. ` +
-          (fallback ? `Using ${fallback.name.replace(/^(Microsoft|Google)\s+/, "").split(" - ")[0]} until then.` : "");
+          (fallback ? `Using ${fallback} until then.` : "");
       }
 
-      function geminiSay(text, voice) {
-        if (geminiResting()) {
-          browserFallback(text);
+      function geminiSay(text, voice, lineEnd = false) {
+        if (!LOCAL_NAMES.has(voice) && geminiResting()) {
+          browserFallback(text, lineEnd);
           return;
         }
         speechPending++;
-        gemini.queue.push({ text, voice });
+        gemini.queue.push({ text, voice, lineEnd });
         pumpGemini();
       }
 
@@ -1874,7 +1910,10 @@
           length += gemini.queue[0].text.length + 1;
           batch.push(gemini.queue.shift());
         }
-        const text = batch.map((item) => item.text).join(" ");
+        // Line breaks are kept: they tell the voice where to pause.
+        const text = batch
+          .map((item, i) => item.text + (i < batch.length - 1 ? (item.lineEnd ? "\n" : " ") : ""))
+          .join("");
 
         let last = null;
         const controller = new AbortController();
@@ -1936,21 +1975,25 @@
             if (run === gemini.run) speechDone(batch.length);
           });
         } else {
-          // No audio: say it with the browser's own voice instead.
+          // No audio: a Gemini voice hands over to the local voice (or the
+          // browser's); the local voice hands over to the browser's.
           const fallback = femaleVoices()[0];
-          if (fallback) {
-            speechPending -= batch.length;
+          speechPending -= batch.length;
+          if (!LOCAL_NAMES.has(batch[0].voice)) {
+            browserFallback(text);
+          } else if (fallback) {
             browserSay(text, fallback);
           } else {
-            speechDone(batch.length);
+            speechDone(0);
           }
         }
 
-        // Limit reached: the rest of the queue goes to the browser's voice.
+        // Limit reached: the rest of Gemini's queue goes to the fallback.
         if (geminiResting()) {
-          const waiting = gemini.queue.splice(0);
+          const waiting = gemini.queue.filter((item) => !LOCAL_NAMES.has(item.voice));
+          gemini.queue = gemini.queue.filter((item) => LOCAL_NAMES.has(item.voice));
           speechPending = Math.max(0, speechPending - waiting.length);
-          waiting.forEach((item) => browserFallback(item.text));
+          waiting.forEach((item) => browserFallback(item.text, item.lineEnd));
         }
 
         pumpGemini();

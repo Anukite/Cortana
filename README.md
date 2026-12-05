@@ -95,7 +95,14 @@ available to you, replace it with one listed in Google AI Studio.
   turn on **Read replies** to also hear replies to typed messages. She speaks
   while the reply streams in, always in a **female voice** (male
   voices are never used). Pick the voice and the language you speak in the
-  bar under the chat. **Gemini voices** (Kore, Aoede, Leda, ...) sound the
+  bar under the chat. **Heart** (under "On this PC") is a natural voice
+  made on your own computer by Kokoro: no internet, no daily limit, and
+  she starts talking in under a second. Set it up once by right-clicking
+  `setup_local_voice.ps1` → **Run with PowerShell** (needs Python 3.13
+  installed next to the app's Python, and downloads ~340 MB into
+  `voice_models\`); it's chosen automatically the first time it's there.
+  When a Gemini voice can't speak, Heart takes over (if set up).
+  `LOCAL_VOICE=off` in `.env` turns it off. **Gemini voices** (Kore, Aoede, Leda, ...) sound the
   most natural and work everywhere, including the desktop app: the reply
   text is sent to Gemini and the audio streams back (about 2 seconds before
   she starts). Free keys only get a few speech requests per day (10 per
@@ -135,6 +142,8 @@ available to you, replace it with one listed in Google AI Studio.
 - `app.py` — local web server, chat, status and memory endpoints
 - `desktop.py` — the desktop app window (`run_desktop.bat`)
 - `create_shortcuts.ps1` — Desktop and Start menu shortcuts for the app
+- `setup_local_voice.ps1`, `voice_helper.py`, `assistant/local_voice.py` — the
+  local voice (Heart), run in its own Python 3.13 environment (`.voice-venv`)
 - `assistant/core.py` — Gemini coordination, chat loop, memory extraction;
   `ASSISTANT_NAME` here sets the assistant's name everywhere
 - `assistant/toolkit.py` — tool registry: schemas, validation, risk levels
