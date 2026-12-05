@@ -1444,3 +1444,29 @@ body.chat-expanded .chat-panel .composer button {
     animation: none;
   }
 }
+
+/* TRANSPARENT CHAT BOX
+   The chat panel shows the background through it; messages and the
+   message box keep a light tint so the text stays easy to read. */
+
+.chat-panel {
+  background: transparent;
+  box-shadow: none;
+}
+
+.chat-panel .message {
+  background: rgba(11, 34, 49, 0.45);
+}
+
+.chat-panel .message.user {
+  background: rgba(16, 37, 53, 0.45);
+}
+
+.chat-panel .composer input {
+  background: rgba(6, 19, 30, 0.45);
+}
+
+/* Expanded, it floats over the blurred page, so give it a little body. */
+body.chat-expanded .chat-panel {
+  background: rgba(7, 19, 31, 0.35);
+}
