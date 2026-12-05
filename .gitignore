@@ -4,6 +4,8 @@ __pycache__/
 .venv/
 venv/
 jarvis_memory.db
+computer_settings.json
+wallpaper_before_cortana.*
 
 voice_models/
 .voice-venv/

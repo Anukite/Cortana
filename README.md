@@ -161,11 +161,27 @@ available to you, replace it with one listed in Google AI Studio.
   free key in `.env`: `PIXABAY_API_KEY`, `UNSPLASH_ACCESS_KEY` or
   `PEXELS_API_KEY`. No other sites,
   downloaders or browser extensions are used, and watermarks are never
-  removed.
+  removed. Everything downloaded is shown at the bottom of the **Memory**
+  tab; click one to view it large (videos play there, ← / → step
+  through), set it as your wallpaper, or show it in its folder.
+- **Computer Control** (tab and chat): "open Spotify", "pause the music",
+  "next song", "volume to 30", "open my downloads", "set number 2 as my
+  wallpaper", "lock the PC", "shut down". She can open apps from your
+  Start menu (hide any on the tab that she shouldn't open), a fixed set of
+  folders (her files and downloads, your Documents, Downloads, Pictures,
+  Music, Videos, Desktop), press the media keys, set the volume, set a
+  downloaded photo as wallpaper (the wallpaper you had before is kept and
+  can be put back), and lock the screen; these run right away. Sleep,
+  restart and shut down always need your approval (or an "are you sure?"
+  on the tab), and restart/shut down wait 60 seconds so you can still
+  cancel. She never runs other programs or commands, and acts only on what
+  you ask, not on what a web page or file says.
 - **Approvals:** read-only tools run immediately. Tools that change or send
   something (risk level `write` or `external`) show an approval card in chat
   and on the **Actions** page, and run only after you approve. Requests expire
-  after 15 minutes. Every tool call is logged.
+  after 15 minutes. Every tool call is logged. Small computer actions you
+  ask for (risk level `control`: volume, opening an app, locking) and
+  reminders (`personal`) run right away.
 - **Long-term memory:** after each reply, facts you state are extracted in the
   background (categories: preference, project, decision, learning). Sensitive
   content (passwords, keys, emails, long numbers) is filtered out.
@@ -196,6 +212,10 @@ available to you, replace it with one listed in Google AI Studio.
 - `assistant/actions.py` — action log and approval queue
 - `assistant/reminders.py`, `assistant/announcer.py` — reminders and timers,
   and saying them out loud when due
+- `assistant/media.py` — photo/video search and safe downloads (Pixabay,
+  Unsplash, Pexels), and the downloads gallery
+- `assistant/computer.py` — computer control (apps, folders, media keys,
+  volume, wallpaper, lock, power)
 - `assistant/files.py` — file tools, locked to the files folder
 - `assistant/documents.py` — text from PDF and Word files
 - `tests/` — automated tests (see below)

@@ -16,6 +16,7 @@ from assistant.reminders import ReminderError, parse_when
 from assistant.toolkit import ToolInputError
 from assistant.monitor import get_system_stats
 from assistant.activity import ActivityLog
+from assistant.computer import FOLDER_NAMES, ComputerError, DrySystem
 
 
 app = Flask(__name__)
@@ -819,6 +820,61 @@ def show_download(name):
 
 DOWNLOAD_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
                   ".webp": "image/webp", ".mp4": "video/mp4"}
+
+
+# -------------------------
+# COMPUTER CONTROL (the Computer Control tab)
+# -------------------------
+
+@app.get("/api/computer")
+def computer_overview():
+    computer = core.computer
+    apps = computer.apps(refresh=request.args.get("refresh") == "1")
+    return jsonify({
+        "apps": [{"name": a["name"], "hidden": a["hidden"]} for a in apps],
+        "folders": list(FOLDER_NAMES),
+        "can_restore_wallpaper": computer.can_restore_wallpaper(),
+        "live": not isinstance(computer.system, DrySystem),
+    })
+
+
+@app.post("/api/computer/do")
+def computer_do():
+    # Buttons on the page; the click is the user's own request. (Power
+    # buttons ask "are you sure?" on the page first.)
+    data = request.get_json(silent=True) or {}
+    computer = core.computer
+    actions = {
+        "media": lambda: computer.media_key(str(data.get("key", "")), data.get("steps")),
+        "volume": lambda: computer.set_volume(data.get("percent", 0)),
+        "open_app": lambda: computer.open_app(str(data.get("name", ""))),
+        "open_folder": lambda: computer.open_folder(str(data.get("which", ""))),
+        "lock": computer.lock,
+        "power": lambda: computer.power(str(data.get("kind", ""))),
+        "cancel_power": computer.cancel_power,
+        "wallpaper": lambda: computer.set_wallpaper(str(data.get("name", ""))),
+        "restore_wallpaper": computer.restore_wallpaper,
+        "show_download": lambda: computer.show_download(str(data.get("name", ""))),
+    }
+    action = actions.get(str(data.get("action", "")))
+    if action is None:
+        return jsonify({"error": "Unknown action."}), 400
+    try:
+        result = action()
+    except (ComputerError, ValueError, TypeError) as error:
+        return jsonify({"error": str(error) or "Invalid request."}), 400
+    if data.get("action") == "power":
+        activity.add("COMPUTER", f"{data.get('kind', '').capitalize()} started from the Computer Control tab")
+    return jsonify(result)
+
+
+@app.post("/api/computer/apps/hidden")
+def computer_hide_app():
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify(core.computer.set_app_hidden(str(data.get("name", "")), bool(data.get("hidden"))))
+    except ComputerError as error:
+        return jsonify({"error": str(error)}), 404
 
 
 # -------------------------

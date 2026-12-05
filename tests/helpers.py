@@ -24,6 +24,9 @@ os.environ["PIXABAY_API_KEY"] = ""
 os.environ["UNSPLASH_ACCESS_KEY"] = ""
 # The real local voice (Kokoro) is never started; tests use a fake one.
 os.environ["LOCAL_VOICE"] = "off"
+# Nothing on this PC is controlled (no keys pressed, no apps opened,
+# no shutdown); a dry stand-in records what would have happened.
+os.environ["COMPUTER_CONTROL"] = "off"
 
 TEMP_DIR = Path(tempfile.mkdtemp(prefix="assistant-test-"))
 FILES_DIR = TEMP_DIR / "files"

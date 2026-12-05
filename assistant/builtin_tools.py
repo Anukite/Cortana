@@ -14,6 +14,7 @@ other exception is reported to the model as a generic tool failure.
 import os
 import webbrowser
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import urlparse
 
 from assistant.monitor import get_system_stats
@@ -24,6 +25,9 @@ from assistant.files import (
 )
 from assistant.reminders import MAX_TEXT, ReminderError, parse_when
 from assistant.media import KINDS, MAX_RESULTS, MediaError, MediaLibrary
+from assistant.computer import (
+    FOLDER_NAMES, MAX_STEPS, MEDIA_KEYS, POWER_ACTIONS, Computer, ComputerError
+)
 
 
 # -------------------------
@@ -176,6 +180,7 @@ def register_builtin_tools(registry, core):
     register_file_tools(registry, core)
     register_reminder_tools(registry, core.reminders)
     register_media_tools(registry, core)
+    register_computer_tools(registry, core)
 
 
 def register_file_tools(registry, core):
@@ -464,4 +469,140 @@ def register_media_tools(registry, core):
         },
         summarize=lambda args: f"Download {args.get('media_id', '')} into your downloads folder",
         precheck=precheck_download,
+    ))
+
+
+def register_computer_tools(registry, core):
+
+    import assistant.memory as memory_module
+
+    computer = Computer(
+        core.files.root,
+        media=core.media,
+        settings_path=Path(memory_module.DB_PATH).with_name("computer_settings.json"),
+    )
+    core.computer = computer
+
+    def explained(function):
+        """ComputerError → a message the model passes on to the user."""
+        def run(**kwargs):
+            try:
+                return function(**kwargs)
+            except ComputerError as error:
+                raise ToolInputError(str(error)) from None
+        return run
+
+    registry.register(Tool(
+        name="open_app",
+        description=(
+            "Open an app from the user's Start menu, e.g. 'Spotify', "
+            "'Calculator', 'Visual Studio Code'. Only Start menu apps work; "
+            "if the name is unclear you'll be told the closest matches."
+        ),
+        function=explained(computer.open_app),
+        risk="control",
+        params={"name": Param("string", "The app's name as the user said it.", max_length=80)},
+        summarize=lambda args: f"Open {args.get('name', '')}",
+    ))
+
+    registry.register(Tool(
+        name="list_apps",
+        description="List apps in the user's Start menu that can be opened, optionally filtered by a word.",
+        function=explained(computer.search_apps),
+        risk="read",
+        params={"query": Param("string", "A word to filter by, e.g. 'adobe'. Empty for all.",
+                               required=False, max_length=60)},
+        summarize=lambda args: f"List apps{' matching ' + repr(args['query']) if args.get('query') else ''}",
+    ))
+
+    registry.register(Tool(
+        name="open_folder",
+        description=(
+            "Open a folder in File Explorer: 'files' (your files folder), "
+            "'downloads' (photos/videos you downloaded), or the user's "
+            "'documents', 'my_downloads' (their Windows Downloads folder), "
+            "'pictures', 'music', 'videos', 'desktop'."
+        ),
+        function=explained(computer.open_folder),
+        risk="control",
+        params={"which": Param("string", "Which folder.", choices=FOLDER_NAMES)},
+        summarize=lambda args: f"Open the {args.get('which', '')} folder",
+    ))
+
+    registry.register(Tool(
+        name="media_control",
+        description=(
+            "Press a media key: play_pause, next, previous, stop (for "
+            "Spotify, YouTube, any player), or volume_up / volume_down / "
+            "mute. Each volume step is about 2%."
+        ),
+        function=explained(computer.media_key),
+        risk="control",
+        params={
+            "action": Param("string", "Which key.", choices=tuple(MEDIA_KEYS)),
+            "steps": Param("integer", f"For volume_up/volume_down: how many 2% steps (1-{MAX_STEPS}, default 5).",
+                           required=False, minimum=1, maximum=MAX_STEPS),
+        },
+        summarize=lambda args: args.get("action", "").replace("_", " ").capitalize(),
+    ))
+
+    registry.register(Tool(
+        name="set_volume",
+        description="Set the PC's sound volume to a percentage (0-100).",
+        function=explained(computer.set_volume),
+        risk="control",
+        params={"percent": Param("integer", "Volume from 0 to 100.", minimum=0, maximum=100)},
+        summarize=lambda args: f"Set the volume to {args.get('percent')}%",
+    ))
+
+    registry.register(Tool(
+        name="set_wallpaper",
+        description=(
+            "Make a downloaded photo the desktop wallpaper. Use the file "
+            "name download_media returned (e.g. 'downloads/pixabay-photo-1-lake.jpg'). "
+            "The wallpaper from before her first change can be put back with restore_wallpaper."
+        ),
+        function=explained(computer.set_wallpaper),
+        risk="control",
+        params={"file": Param("string", "The downloaded photo's file name.", max_length=200)},
+        summarize=lambda args: f"Set {args.get('file', '')} as your wallpaper",
+    ))
+
+    registry.register(Tool(
+        name="restore_wallpaper",
+        description="Put back the wallpaper the user had before set_wallpaper first changed it.",
+        function=explained(computer.restore_wallpaper),
+        risk="control",
+        summarize=lambda args: "Restore your previous wallpaper",
+    ))
+
+    registry.register(Tool(
+        name="lock_computer",
+        description="Lock the PC (the Windows lock screen, like Win+L).",
+        function=explained(computer.lock),
+        risk="control",
+        summarize=lambda args: "Lock the computer",
+    ))
+
+    registry.register(Tool(
+        name="power",
+        description=(
+            "Put the PC to sleep, or restart or shut it down. Needs the "
+            "user's approval. Restart and shutdown wait 60 seconds and can "
+            "be cancelled with cancel_shutdown; sleep starts after a few seconds."
+        ),
+        function=explained(computer.power),
+        risk="write",
+        params={"action": Param("string", "sleep, restart or shutdown.", choices=POWER_ACTIONS)},
+        summarize=lambda args: {"sleep": "Put the computer to sleep",
+                                "restart": "Restart the computer (in 60 seconds)",
+                                "shutdown": "Shut down the computer (in 60 seconds)"}.get(args.get("action"), "Power"),
+    ))
+
+    registry.register(Tool(
+        name="cancel_shutdown",
+        description="Cancel a restart or shutdown that is still counting down.",
+        function=explained(computer.cancel_power),
+        risk="control",
+        summarize=lambda args: "Cancel the restart/shutdown",
     ))

@@ -77,6 +77,11 @@
         background: #1b526c;
       }
 
+      .memory-button:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+
       .memory-button.danger {
         border-color: #914b55;
         background: #48242c;
@@ -588,6 +593,129 @@
         color: #7fd6a4;
       }
 
+      .risk-tag.control {
+        color: #8fc7ff;
+      }
+
+      /* COMPUTER CONTROL */
+      .computer-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 14px;
+        margin: 18px 0;
+      }
+
+      .computer-card {
+        padding: 16px;
+        background: rgba(10, 30, 45, 0.65);
+        border: 1px solid #28516a;
+        border-radius: 8px;
+      }
+
+      .computer-card h3 {
+        margin: 0 0 10px;
+        font-size: 14px;
+        letter-spacing: 1px;
+      }
+
+      .computer-buttons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .computer-buttons .memory-button {
+        padding: 8px 12px;
+        min-width: 44px;
+      }
+
+      .volume-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 12px;
+        color: #8ba9b9;
+        font-size: 13px;
+      }
+
+      .volume-row input[type="range"] {
+        flex: 1;
+        accent-color: #55c9ed;
+      }
+
+      .app-tools {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        margin-bottom: 10px;
+        color: #8ba9b9;
+        font-size: 13px;
+      }
+
+      .app-tools input[type="search"] {
+        flex: 1;
+        min-width: 180px;
+        padding: 9px 11px;
+        background: #101e2b;
+        color: #d9f5ff;
+        border: 1px solid #28516a;
+        border-radius: 5px;
+        font: inherit;
+      }
+
+      .app-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+        gap: 6px;
+        max-height: 420px;
+        overflow-y: auto;
+      }
+
+      .app-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 4px 4px 10px;
+        border: 1px solid #1f425a;
+        border-radius: 6px;
+        background: #0b1d29;
+      }
+
+      .app-row.hidden-app {
+        opacity: 0.5;
+      }
+
+      .app-row span {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 13px;
+      }
+
+      .app-row button {
+        padding: 4px 8px;
+        border: 1px solid #28516a;
+        border-radius: 4px;
+        background: #12364a;
+        color: #d9f5ff;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .app-row button:hover {
+        background: #1b526c;
+      }
+
+      .computer-note {
+        color: #8ba9b9;
+        font-size: 12px;
+        margin-top: 10px;
+      }
+
       /* REMINDERS */
       .reminder-form {
         display: flex;
@@ -1029,7 +1157,7 @@
         </button>
 
         <button class="nav" data-panel="COMPUTER">
-          <span>▣</span> Computer Control <i>PLANNED</i>
+          <span>▣</span> Computer Control
         </button>
 
         <button class="nav" data-panel="WEB">
@@ -1374,6 +1502,8 @@
           <div class="media-viewer-bar">
             <button type="button" class="memory-button" id="media-prev" aria-label="Previous">‹</button>
             <div class="media-viewer-caption" id="media-viewer-caption"></div>
+            <button type="button" class="memory-button" id="media-wallpaper">Set as wallpaper</button>
+            <button type="button" class="memory-button" id="media-folder">Show in folder</button>
             <button type="button" class="memory-button" id="media-next" aria-label="Next">›</button>
             <button type="button" class="memory-button" id="media-close" aria-label="Close">✕</button>
           </div>
@@ -1451,6 +1581,99 @@
 
           <h3>Upcoming</h3>
           <div id="reminder-list" class="memory-list">
+            <div class="memory-empty">Loading...</div>
+          </div>
+        </section>
+
+        <!-- COMPUTER CONTROL -->
+        <section class="memory-view panel" id="computer-view">
+          <div class="panel-heading">
+            <span>08 / COMPUTER CONTROL</span>
+            <span class="live-tag" id="computer-live">● CONNECTED</span>
+          </div>
+
+          <div class="memory-heading">
+            <h2>Computer Control</h2>
+            <div class="memory-subtitle">
+              Use the buttons, or just ask {{ assistant_name }}: "open Spotify",
+              "pause the music", "volume to 30", "lock the PC". Sleep, restart
+              and shut down always ask first.
+            </div>
+          </div>
+
+          <div class="memory-status" id="computer-status" role="status"></div>
+
+          <div class="computer-grid">
+            <div class="computer-card">
+              <h3>MEDIA &amp; SOUND</h3>
+              <div class="computer-buttons">
+                <button class="memory-button" data-media="previous" title="Previous track">⏮</button>
+                <button class="memory-button" data-media="play_pause" title="Play / pause">⏯</button>
+                <button class="memory-button" data-media="next" title="Next track">⏭</button>
+                <button class="memory-button" data-media="volume_down" title="Volume down 10%">🔉</button>
+                <button class="memory-button" data-media="volume_up" title="Volume up 10%">🔊</button>
+                <button class="memory-button" data-media="mute" title="Mute / unmute">🔇</button>
+              </div>
+              <div class="volume-row">
+                <span>Volume</span>
+                <input type="range" id="volume-slider" min="0" max="100" step="2" value="50" aria-label="Set the volume" />
+                <b id="volume-value">50%</b>
+              </div>
+              <div class="computer-note">The slider sets the volume when you let go.</div>
+            </div>
+
+            <div class="computer-card">
+              <h3>POWER</h3>
+              <div class="computer-buttons">
+                <button class="memory-button" data-computer="lock">🔒 Lock</button>
+                <button class="memory-button" data-power="sleep">☾ Sleep</button>
+                <button class="memory-button danger" data-power="restart">↻ Restart</button>
+                <button class="memory-button danger" data-power="shutdown">⏻ Shut down</button>
+                <button class="memory-button" data-computer="cancel_power">✕ Cancel shutdown</button>
+              </div>
+              <div class="computer-note">Restart and shut down wait 60 seconds, so you can still cancel.</div>
+            </div>
+
+            <div class="computer-card">
+              <h3>FOLDERS</h3>
+              <div class="computer-buttons" id="folder-buttons">
+                <button class="memory-button" data-folder="files">{{ assistant_name }}'s files</button>
+                <button class="memory-button" data-folder="downloads">Her downloads</button>
+                <button class="memory-button" data-folder="documents">Documents</button>
+                <button class="memory-button" data-folder="my_downloads">Downloads</button>
+                <button class="memory-button" data-folder="pictures">Pictures</button>
+                <button class="memory-button" data-folder="music">Music</button>
+                <button class="memory-button" data-folder="videos">Videos</button>
+                <button class="memory-button" data-folder="desktop">Desktop</button>
+              </div>
+            </div>
+
+            <div class="computer-card">
+              <h3>WALLPAPER</h3>
+              <div class="memory-subtitle">
+                Pick a photo in <b>Memory → Downloaded Photos &amp; Videos</b> and
+                click "Set as wallpaper", or ask {{ assistant_name }}.
+              </div>
+              <div class="computer-buttons" style="margin-top: 12px">
+                <button class="memory-button" data-computer="restore_wallpaper" id="restore-wallpaper" disabled>
+                  ↺ Put my old wallpaper back
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <h3>Apps</h3>
+          <div class="memory-subtitle">
+            Everything in your Start menu. {{ assistant_name }} can open these by
+            name; hide any you don't want her to open.
+          </div>
+          <div class="app-tools" style="margin-top: 10px">
+            <input type="search" id="app-search" placeholder="Search apps..." aria-label="Search apps" />
+            <label><input type="checkbox" id="show-hidden-apps" /> Show hidden</label>
+            <span class="suggestion-count" id="app-count">0 APPS</span>
+            <button class="memory-button" id="refresh-apps">↻ Refresh</button>
+          </div>
+          <div class="app-list" id="app-list">
             <div class="memory-empty">Loading...</div>
           </div>
         </section>
@@ -3032,6 +3255,7 @@
         MEMORY: { id: "memory-view", display: "block", title: "Memory Management" },
         ACTIONS: { id: "actions-view", display: "block", title: "Actions & Approvals" },
         AUTOMATION: { id: "automation-view", display: "block", title: "Automation" },
+        COMPUTER: { id: "computer-view", display: "block", title: "Computer Control" },
       };
       let currentView = "CORE";
       let viewLeaving = null; // the fade-out in progress, if any
@@ -3131,6 +3355,12 @@
         if (panel === "AUTOMATION") {
           if (currentView !== "AUTOMATION") switchView("AUTOMATION");
           refreshReminders();
+          return;
+        }
+
+        if (panel === "COMPUTER") {
+          if (currentView !== "COMPUTER") switchView("COMPUTER");
+          loadComputer();
           return;
         }
 
@@ -3427,6 +3657,9 @@
           caption.append(link);
         }
 
+        $("media-wallpaper").hidden = item.kind !== "photo" || !/\.(jpe?g|png)$/i.test(item.name);
+        $("media-wallpaper").textContent = "Set as wallpaper";
+
         const viewer = $("media-viewer");
         if (!viewer.open) viewer.showModal();
       }
@@ -3437,6 +3670,16 @@
       }
 
       $("gallery-filter").addEventListener("change", renderGallery);
+      $("media-wallpaper").addEventListener("click", async () => {
+        const item = galleryShown[galleryIndex];
+        const button = $("media-wallpaper");
+        button.textContent = "Setting...";
+        const result = await computerDo({ action: "wallpaper", name: item.name });
+        button.textContent = result ? "✓ It's your wallpaper" : "Set as wallpaper";
+      });
+      $("media-folder").addEventListener("click", () =>
+        computerDo({ action: "show_download", name: galleryShown[galleryIndex].name }),
+      );
       $("media-prev").addEventListener("click", () => openViewer(galleryIndex - 1));
       $("media-next").addEventListener("click", () => openViewer(galleryIndex + 1));
       $("media-close").addEventListener("click", closeViewer);
@@ -3449,6 +3692,161 @@
         if (event.key === "ArrowLeft") openViewer(galleryIndex - 1);
         if (event.key === "ArrowRight") openViewer(galleryIndex + 1);
       });
+
+      /* COMPUTER CONTROL
+         Buttons call /api/computer/do; the app list comes from the
+         Start menu. Power buttons ask first. */
+      let computerApps = [];
+
+      function setComputerStatus(text, isError) {
+        const box = $("computer-status");
+        box.textContent = text || "";
+        box.style.color = isError ? "#e0707f" : "";
+      }
+
+      async function computerDo(body) {
+        try {
+          const response = await fetch("/api/computer/do", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Assistant-Request": "1" },
+            body: JSON.stringify(body),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "That didn't work.");
+          return data;
+        } catch (error) {
+          setComputerStatus(error.message, true);
+          if (currentView !== "COMPUTER") alert(error.message);
+          return null;
+        }
+      }
+
+      async function loadComputer(refresh) {
+        try {
+          const response = await fetch("/api/computer" + (refresh ? "?refresh=1" : ""));
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Could not load.");
+          computerApps = data.apps || [];
+          $("restore-wallpaper").disabled = !data.can_restore_wallpaper;
+          $("computer-live").textContent = data.live ? "● CONNECTED" : "○ DRY RUN";
+          renderApps();
+        } catch (error) {
+          $("app-list").innerHTML = '<div class="memory-empty">Could not load the apps.</div>';
+        }
+      }
+
+      function renderApps() {
+        const query = $("app-search").value.trim().toLowerCase();
+        const showHidden = $("show-hidden-apps").checked;
+        const apps = computerApps.filter(
+          (app) => (showHidden || !app.hidden) && (!query || app.name.toLowerCase().includes(query)),
+        );
+        const list = $("app-list");
+        list.innerHTML = "";
+        $("app-count").textContent = apps.length + (apps.length === 1 ? " APP" : " APPS");
+        if (!apps.length) {
+          const empty = document.createElement("div");
+          empty.className = "memory-empty";
+          empty.textContent = "No apps match.";
+          list.append(empty);
+          return;
+        }
+        apps.forEach((app) => {
+          const row = document.createElement("div");
+          row.className = "app-row" + (app.hidden ? " hidden-app" : "");
+          const name = document.createElement("span");
+          name.textContent = app.name;
+          name.title = app.name;
+          row.append(name);
+
+          if (!app.hidden) {
+            const open = document.createElement("button");
+            open.type = "button";
+            open.textContent = "Open";
+            open.addEventListener("click", async () => {
+              if (await computerDo({ action: "open_app", name: app.name })) {
+                setComputerStatus("Opened " + app.name + ".");
+              }
+            });
+            row.append(open);
+          }
+
+          const toggle = document.createElement("button");
+          toggle.type = "button";
+          toggle.textContent = app.hidden ? "Unhide" : "Hide";
+          toggle.title = app.hidden
+            ? ASSISTANT_NAME + " can't open this app. Click to allow it again."
+            : "Stop " + ASSISTANT_NAME + " from opening this app.";
+          toggle.addEventListener("click", async () => {
+            const response = await fetch("/api/computer/apps/hidden", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-Assistant-Request": "1" },
+              body: JSON.stringify({ name: app.name, hidden: !app.hidden }),
+            });
+            if (response.ok) {
+              app.hidden = !app.hidden;
+              renderApps();
+            }
+          });
+          row.append(toggle);
+          list.append(row);
+        });
+      }
+
+      document.querySelectorAll("[data-media]").forEach((button) =>
+        button.addEventListener("click", () => {
+          const key = button.dataset.media;
+          computerDo({ action: "media", key, steps: key.startsWith("volume_") ? 5 : 1 });
+        }),
+      );
+
+      $("volume-slider").addEventListener("input", () => {
+        $("volume-value").textContent = $("volume-slider").value + "%";
+      });
+      $("volume-slider").addEventListener("change", async () => {
+        const result = await computerDo({ action: "volume", percent: Number($("volume-slider").value) });
+        if (result) setComputerStatus("Volume set to " + result.volume + "%.");
+      });
+
+      document.querySelectorAll("[data-folder]").forEach((button) =>
+        button.addEventListener("click", () => computerDo({ action: "open_folder", which: button.dataset.folder })),
+      );
+
+      const COMPUTER_DONE = {
+        lock: "Locked.",
+        cancel_power: "Cancelled. The PC stays on.",
+        restore_wallpaper: "Your old wallpaper is back.",
+      };
+      document.querySelectorAll("[data-computer]").forEach((button) =>
+        button.addEventListener("click", async () => {
+          const action = button.dataset.computer;
+          if (await computerDo({ action })) {
+            setComputerStatus(COMPUTER_DONE[action] || "Done.");
+            if (action === "restore_wallpaper") button.disabled = true;
+          }
+        }),
+      );
+
+      const POWER_QUESTIONS = {
+        sleep: "Put the PC to sleep now?",
+        restart: "Restart the PC? It restarts in 60 seconds (you can still cancel). Save your work first.",
+        shutdown: "Shut down the PC? It shuts down in 60 seconds (you can still cancel). Save your work first.",
+      };
+      document.querySelectorAll("[data-power]").forEach((button) =>
+        button.addEventListener("click", async () => {
+          const kind = button.dataset.power;
+          if (!confirm(POWER_QUESTIONS[kind])) return;
+          if (await computerDo({ action: "power", kind })) {
+            setComputerStatus(
+              kind === "sleep" ? "Going to sleep in a few seconds..." : "Counting down 60 seconds. Click Cancel shutdown to stop it.",
+            );
+          }
+        }),
+      );
+
+      $("app-search").addEventListener("input", renderApps);
+      $("show-hidden-apps").addEventListener("change", renderApps);
+      $("refresh-apps").addEventListener("click", () => loadComputer(true));
 
       async function loadMemories() {
         const category = $("memory-filter").value;
