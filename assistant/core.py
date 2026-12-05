@@ -17,6 +17,7 @@ from google.genai import errors as genai_errors
 from assistant.memory import MemoryStore
 from assistant.toolkit import ToolRegistry, ToolInputError, split_attachments
 from assistant.actions import ActionStore
+from assistant.tasks import TaskStore
 from assistant.builtin_tools import register_builtin_tools
 from assistant.reminders import Reminders
 
@@ -763,6 +764,8 @@ class AssistantCore:
         self.tools = self.registry.gemini_tools()
 
         self.actions = ActionStore()
+        # After the action log: tasks read it (tool_actions.task_id).
+        self.tasks = TaskStore(self.actions)
 
     def is_configured(self):
         return bool(self.client and self.model)
@@ -1106,7 +1109,7 @@ class AssistantCore:
     # -------------------------
 
     def run_tool_call(self, name, arguments, conversation_id=None, unknown_ids=(),
-                      outside_sources=()):
+                      outside_sources=(), task_id=None):
         """
         Handle one tool call from the model. Every call is logged.
 
@@ -1118,6 +1121,8 @@ class AssistantCore:
         - outside_sources: outside content (files, web pages, search
           results) this message already read. Then "control" tools need
           approval too, and every approval card lists those sources.
+        - task_id: the task (assistant/tasks.py) this call is a step of;
+          stored with the action, which is the step's record.
         - "read" tools: run immediately.
         - "write"/"external" tools: NOT run. A pending action is created
           for the user to approve in the interface.
@@ -1133,7 +1138,7 @@ class AssistantCore:
             }
             action_id = self.actions.log(
                 name, "unknown", arguments, f"Unknown tool: {name}",
-                "invalid", result, conversation_id
+                "invalid", result, conversation_id, task_id=task_id
             )
             return result, self.actions.get(action_id)
 
@@ -1146,7 +1151,7 @@ class AssistantCore:
             action_id = self.actions.log(
                 name, tool.risk, arguments, tool.describe(arguments)
                 if isinstance(arguments, dict) else name,
-                "invalid", result, conversation_id
+                "invalid", result, conversation_id, task_id=task_id
             )
             return result, self.actions.get(action_id)
 
@@ -1171,7 +1176,7 @@ class AssistantCore:
                 }
                 action_id = self.actions.log(
                     name, tool.risk, arguments, summary, "invalid", result,
-                    conversation_id
+                    conversation_id, task_id=task_id
                 )
                 return result, self.actions.get(action_id)
 
@@ -1181,7 +1186,8 @@ class AssistantCore:
             action_id = self.actions.log(
                 name, tool.risk, arguments, summary, "pending",
                 conversation_id=conversation_id,
-                sources=list(outside_sources) or None
+                sources=list(outside_sources) or None,
+                task_id=task_id
             )
             message = (
                 f"Not done yet. Approval request #{action_id} was "
@@ -1207,7 +1213,7 @@ class AssistantCore:
 
         action_id = self.actions.log(
             name, tool.risk, arguments, summary, status, logged,
-            conversation_id
+            conversation_id, task_id=task_id
         )
         return result, self.actions.get(action_id)
 
@@ -1287,6 +1293,8 @@ class AssistantCore:
             f"Result: {shown}]",
             self._action_conversation(action)
         )
+        # Its task may now have no approvals left waiting.
+        self.tasks.refresh(action.get("task_id"))
 
         return self.actions.get(action_id)
 
@@ -1305,6 +1313,7 @@ class AssistantCore:
             f"happen: {action['summary']}]",
             self._action_conversation(action)
         )
+        self.tasks.refresh(action.get("task_id"))
 
         return action
 
@@ -1771,7 +1780,36 @@ class AssistantCore:
         Nothing is saved to the conversation history unless the model
         actually answered. Status replies are shown, never stored, so they
         are not fed back to the model as if the assistant had said them.
+
+        A message that uses tools gets a task record (assistant/tasks.py);
+        how the answer ended is recorded there. If the caller stops
+        reading half-way (the page went away), the task is marked as
+        stopped instead of being left "active".
         """
+
+        turn = {"task_id": None, "closed": False}
+        try:
+            yield from self._answer(message, conversation_id, attachments, turn)
+        finally:
+            if turn["task_id"] is not None and not turn["closed"]:
+                self.tasks.finish_turn(turn["task_id"], "stopped")
+
+    def _stop_reason(self, error):
+        """Why a request failed, for the task record."""
+        if self._quota_reset_time():
+            return "quota"
+        if is_timeout(error):
+            return "timeout"
+        return "error"
+
+    def _answer(self, message, conversation_id, attachments, turn):
+        """respond_stream's work; turn holds its task id."""
+
+        def close_task(stop_reason=None):
+            # The answer is over: record how (before the page hears of it).
+            if turn["task_id"] is not None:
+                self.tasks.finish_turn(turn["task_id"], stop_reason)
+            turn["closed"] = True
 
         turn_actions = []
         unknown_this_turn = []  # ids of actions that may or may not have happened
@@ -1903,10 +1941,15 @@ class AssistantCore:
                         "text": tool.describe(arguments) if tool else call.name
                     }
 
+                    if turn["task_id"] is None:
+                        # The first tool call: this message is a task.
+                        turn["task_id"] = self.tasks.create(conversation_id, user_text)
+
                     result, action = self.run_tool_call(
                         call.name, arguments, conversation_id,
                         unknown_ids=unknown_this_turn,
-                        outside_sources=outside_sources
+                        outside_sources=outside_sources,
+                        task_id=turn["task_id"]
                     )
                     turn_actions.append(action)
                     if action and action["status"] == "unknown":
@@ -1960,11 +2003,13 @@ class AssistantCore:
                 contents.append(types.Content(role="user", parts=tool_parts))
 
             else:
+                close_task("round_limit")
                 yield done({"reply": TOOL_LIMIT_REPLY, "configured": True}, True)
                 return
 
         except Exception as error:
             print(f"{ASSISTANT_NAME} request failed: {error}")
+            close_task(self._stop_reason(error))
             progress = interrupted_reply(self._why_stopped(error), turn_actions)
             if progress:
                 # Tools already ran or are waiting for approval: keep a
@@ -1981,6 +2026,7 @@ class AssistantCore:
         reply = "".join(spoken).strip()
 
         if not reply:
+            close_task("empty_reply")
             yield done({"reply": EMPTY_REPLY, "configured": True}, True)
             return
 
@@ -1991,6 +2037,7 @@ class AssistantCore:
         self.memory.add("user", user_text, conversation_id)
         self.memory.add("assistant", reply, conversation_id,
                         tool_notes=tool_notes(turn_tools))
+        close_task()
 
         remember = might_hold_memory(message, after_question=asked_something)
 

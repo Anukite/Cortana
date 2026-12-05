@@ -117,6 +117,18 @@ class ActionStore:
                     "ALTER TABLE tool_actions ADD COLUMN sources TEXT"
                 )
 
+            # The task (assistant/tasks.py) this action was a step of.
+            # Empty for older actions and for ones outside a task.
+            if "task_id" not in columns:
+                db.execute(
+                    "ALTER TABLE tool_actions ADD COLUMN task_id INTEGER"
+                )
+
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_tool_actions_task
+                ON tool_actions (task_id)
+            """)
+
     @staticmethod
     def _row(row):
         if row is None:
@@ -133,7 +145,7 @@ class ActionStore:
         return item
 
     def log(self, tool, risk, arguments, summary, status, result=None,
-            conversation_id=None, sources=None):
+            conversation_id=None, sources=None, task_id=None):
 
         now = _now().isoformat()
         finished = status not in ("pending", "running")
@@ -144,8 +156,8 @@ class ActionStore:
                 """
                 INSERT INTO tool_actions
                 (tool, risk, arguments, summary, status, result,
-                 created_at, resolved_at, conversation_id, sources)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 created_at, resolved_at, conversation_id, sources, task_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     tool,
@@ -157,7 +169,8 @@ class ActionStore:
                     now,
                     now if finished else None,
                     conversation_id,
-                    _to_json(list(sources)) if sources else None
+                    _to_json(list(sources)) if sources else None,
+                    task_id
                 )
             )
 
