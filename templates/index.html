@@ -410,6 +410,12 @@
         border-left-color: #e0a845;
       }
 
+      .action-sources {
+        color: #e0a845;
+        font-size: 12px;
+        margin-top: 4px;
+      }
+
       .action-label {
         color: #e0a845;
         font-size: 11px;
@@ -4118,6 +4124,16 @@
         status.className = "action-status";
 
         card.append(label, summary, details);
+
+        // Outside content (files, web pages, search results) read before
+        // this was requested: text there may have asked for it.
+        if (action.sources && action.sources.length) {
+          const sources = document.createElement("div");
+          sources.className = "action-sources";
+          sources.textContent =
+            "Requested after reading: " + action.sources.join(" · ");
+          card.append(sources);
+        }
 
         Object.entries(action.arguments || {}).forEach(([key, value]) => {
           if (!isLongValue(value)) return;

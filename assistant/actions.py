@@ -109,6 +109,14 @@ class ActionStore:
                     "ALTER TABLE tool_actions ADD COLUMN started_at TEXT"
                 )
 
+            # Outside content (files, web pages, search results) read in
+            # the same message before this action was requested, shown on
+            # the approval card. Empty when there was none.
+            if "sources" not in columns:
+                db.execute(
+                    "ALTER TABLE tool_actions ADD COLUMN sources TEXT"
+                )
+
     @staticmethod
     def _row(row):
         if row is None:
@@ -119,10 +127,13 @@ class ActionStore:
         item["result"] = (
             json.loads(item["result"]) if item["result"] else None
         )
+        item["sources"] = (
+            json.loads(item["sources"]) if item.get("sources") else []
+        )
         return item
 
     def log(self, tool, risk, arguments, summary, status, result=None,
-            conversation_id=None):
+            conversation_id=None, sources=None):
 
         now = _now().isoformat()
         finished = status not in ("pending", "running")
@@ -133,8 +144,8 @@ class ActionStore:
                 """
                 INSERT INTO tool_actions
                 (tool, risk, arguments, summary, status, result,
-                 created_at, resolved_at, conversation_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 created_at, resolved_at, conversation_id, sources)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     tool,
@@ -145,7 +156,8 @@ class ActionStore:
                     _to_json(result) if result is not None else None,
                     now,
                     now if finished else None,
-                    conversation_id
+                    conversation_id,
+                    _to_json(list(sources)) if sources else None
                 )
             )
 

@@ -145,6 +145,7 @@ def register_builtin_tools(registry, core):
         ),
         function=make_web_search(core),
         risk="read",
+        external_content=True,
         params={
             "query": Param(
                 "string",
@@ -207,6 +208,7 @@ def register_file_tools(registry, core):
         ),
         function=area.list_files,
         risk="read",
+        external_content=True,
         params={
             "path": Param(
                 "string",
@@ -230,6 +232,7 @@ def register_file_tools(registry, core):
         ),
         function=area.read_file,
         risk="read",
+        external_content=True,
         params={
             "path": Param("string", "File path, e.g. 'notes/ideas.md'.", max_length=300),
             "start": Param(
@@ -254,6 +257,7 @@ def register_file_tools(registry, core):
         ),
         function=area.search_files,
         risk="read",
+        external_content=True,
         params={
             "query": Param("string", "Word or phrase to find.", max_length=200),
             "path": Param(
@@ -440,6 +444,7 @@ def register_media_tools(registry, core):
         ),
         function=search_media,
         risk="read",
+        external_content=True,
         params={
             "query": Param("string", "What to look for, in English, e.g. 'mountain lake sunrise'.", max_length=100),
             "kind": Param("string", "'photo' (default) or 'video'.", required=False, choices=KINDS),
@@ -460,6 +465,7 @@ def register_media_tools(registry, core):
         ),
         function=download_media,
         risk="write",
+        external_content=True,
         params={
             "media_id": Param("string", "The media_id from search_media, e.g. 'pixabay-photo-12345'.", max_length=40),
         },
@@ -600,5 +606,6 @@ def register_computer_tools(registry, core):
         description="Cancel a restart or shutdown that is still counting down.",
         function=explained(computer.cancel_power),
         risk="control",
+        gate_after_external=False,  # it only stops a pending shutdown
         summarize=lambda args: "Cancel the restart/shutdown",
     ))

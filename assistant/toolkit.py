@@ -18,6 +18,12 @@ Risk levels:
 - "write":    changes something on this computer. Needs approval.
 - "external": sends something outside this computer (email, messages,
               posts, purchases). Needs approval.
+
+Outside content: tools marked external_content return text that comes
+from outside Cortana (file contents and names, web pages, search
+results). It reaches the model marked as data, never as instructions,
+and once such content was read in a message, "control" tools need
+approval for the rest of that message (see needs_approval_after_external).
 """
 
 from dataclasses import dataclass, field
@@ -81,6 +87,12 @@ class Tool:
     # request that could never succeed, so the user isn't asked to
     # approve it. (The function still checks again when it runs.)
     precheck: Callable[..., None] | None = None
+    # Its results come from outside Cortana (files, web, search results).
+    external_content: bool = False
+    # A "control" tool that only stops something (cancel a shutdown) can
+    # set this to False: it then never needs approval, even after outside
+    # content was read.
+    gate_after_external: bool = True
 
     def __post_init__(self):
         if self.risk not in RISK_LEVELS:
@@ -89,6 +101,13 @@ class Tool:
     @property
     def needs_approval(self):
         return self.risk in APPROVAL_REQUIRED
+
+    @property
+    def needs_approval_after_external(self):
+        """Needs approval when the same message already read outside
+        content: text in a file or on a web page must not be able to
+        work this PC without the user seeing it first."""
+        return self.needs_approval or (self.risk == "control" and self.gate_after_external)
 
     def describe(self, arguments):
         if self.summarize:
