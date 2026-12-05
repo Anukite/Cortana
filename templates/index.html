@@ -8,6 +8,10 @@
       rel="stylesheet"
       href="{{ url_for('static', filename='style.css') }}"
     />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='effects.css') }}"
+    />
 
     <style>
       /* MEMORY MANAGEMENT CENTER */
@@ -712,6 +716,22 @@
   </head>
 
   <body data-assistant-name="{{ assistant_name }}">
+    <div class="hud-backdrop" aria-hidden="true"></div>
+    <canvas id="hud-particles" aria-hidden="true"></canvas>
+
+    <div class="boot-screen" id="boot-screen" aria-hidden="true">
+      <div class="boot-inner">
+        <div class="boot-ring"><b>{{ assistant_name[0] | upper }}</b></div>
+        <div class="boot-name">{{ assistant_name | upper }}</div>
+        <div class="boot-bar"><span></span></div>
+        <div class="boot-lines">
+          <span>LOADING MEMORY CORE</span>
+          <span>CONNECTING VOICE CHANNEL</span>
+          <span>ALL SYSTEMS ONLINE</span>
+        </div>
+      </div>
+    </div>
+
     <div class="app-shell">
       <aside class="sidebar">
         <div class="brand">
@@ -799,6 +819,9 @@
               <div class="core-caption">
                 <b>{{ assistant_name | upper }}</b>
                 <small id="core-state">STANDING BY</small>
+                <div class="voice-wave" aria-hidden="true">
+                  <i style="--i: 0"></i><i style="--i: 1"></i><i style="--i: 2"></i><i style="--i: 3"></i><i style="--i: 4"></i><i style="--i: 5"></i><i style="--i: 6"></i>
+                </div>
               </div>
             </div>
 
@@ -869,10 +892,7 @@
             <div id="conversation" class="conversation" aria-live="polite">
               <div class="message assistant">
                 <b>{{ assistant_name | upper }}</b>
-                <p>
-                  Good day. Local interface is operational. AI connection status
-                  is shown above.
-                </p>
+                <p>Good day. Local interface is operational. AI connection status is shown above.</p>
               </div>
             </div>
 
@@ -1200,13 +1220,78 @@
       /* CHAT EXPANSION */
 
       const expandChatButton = $("expand-chat");
+      const chatPanelBox = document.querySelector(".chat-panel");
+      const REDUCED_MOTION = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      const CHAT_RESIZE_MS = 420;
+      const CHAT_EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+
+      // Holds the chat's place on the page while it floats on top, so the
+      // page doesn't jump (and you come back to the same spot).
+      const chatPlaceholder = document.createElement("div");
+      chatPlaceholder.className = "chat-placeholder";
+      let chatResizing = false;
+
+      function frameOf(element) {
+        const r = element.getBoundingClientRect();
+        return {
+          top: r.top + "px",
+          left: r.left + "px",
+          width: r.width + "px",
+          height: r.height + "px",
+        };
+      }
+
+      function setChatButton(expanded) {
+        expandChatButton.textContent = expanded ? "✕ Minimize" : "⛶ Expand";
+        expandChatButton.setAttribute("aria-expanded", expanded);
+      }
 
       function toggleChatExpansion() {
-        const expanded = document.body.classList.toggle("chat-expanded");
+        if (chatResizing) return;
+        const expanding = !document.body.classList.contains("chat-expanded");
+        setChatButton(expanding);
 
-        expandChatButton.textContent = expanded ? "✕ Minimize" : "⛶ Expand";
+        if (expanding) {
+          const from = frameOf(chatPanelBox);
+          chatPlaceholder.style.height = from.height;
+          chatPanelBox.before(chatPlaceholder);
+          document.body.classList.add("chat-expanded");
+          if (REDUCED_MOTION) return;
 
-        expandChatButton.setAttribute("aria-expanded", expanded);
+          // Grow from where the chat was to the big window.
+          chatResizing = true;
+          const to = frameOf(chatPanelBox);
+          chatPanelBox
+            .animate([from, to], { duration: CHAT_RESIZE_MS, easing: CHAT_EASING })
+            .finished.finally(() => {
+              chatResizing = false;
+              $("conversation").scrollTop = $("conversation").scrollHeight;
+            });
+          return;
+        }
+
+        function settle() {
+          document.body.classList.remove("chat-expanded", "chat-collapsing");
+          chatPlaceholder.remove();
+          chatResizing = false;
+          $("conversation").scrollTop = $("conversation").scrollHeight;
+        }
+
+        if (REDUCED_MOTION) return settle();
+
+        // Shrink back into its place on the page.
+        chatResizing = true;
+        document.body.classList.add("chat-collapsing");
+        const shrink = chatPanelBox.animate(
+          [frameOf(chatPanelBox), frameOf(chatPlaceholder)],
+          { duration: CHAT_RESIZE_MS, easing: CHAT_EASING, fill: "forwards" },
+        );
+        shrink.finished.finally(() => {
+          settle();
+          shrink.cancel();
+        });
       }
 
       expandChatButton.addEventListener("click", toggleChatExpansion);
@@ -2066,6 +2151,7 @@
 
           if (!replyBox) {
             replyBox = addMessage("assistant", "");
+            replyBox.classList.add("streaming");
           } else if (replyBox !== $("conversation").lastElementChild) {
             $("conversation").appendChild(replyBox);
           }
@@ -2197,8 +2283,9 @@
             "I couldn't reach the local application server.",
           );
         } finally {
-          // REMOVE TYPING INDICATOR
+          // REMOVE TYPING INDICATOR AND THE WRITING CURSOR
           typingIndicator.remove();
+          if (replyBox) replyBox.classList.remove("streaming");
 
           if (requestFailed) {
             await new Promise((resolve) => setTimeout(resolve, 1800));
@@ -2228,40 +2315,105 @@
         messageInput.focus();
       });
 
-      /* DEPARTMENT NAVIGATION */
+      /* DEPARTMENT NAVIGATION
+         The old view fades out, then the new one rises in while a scan
+         line sweeps over it and the title decodes. */
+      const VIEWS = {
+        CORE: { id: "core-view", display: "", title: "Central Command" },
+        MEMORY: { id: "memory-view", display: "block", title: "Memory Management" },
+        ACTIONS: { id: "actions-view", display: "block", title: "Actions & Approvals" },
+      };
+      let currentView = "CORE";
+      let viewLeaving = null; // the fade-out in progress, if any
+      const viewSweep = document.createElement("div");
+      viewSweep.className = "view-sweep";
+      viewSweep.setAttribute("aria-hidden", "true");
+      document.querySelector(".main").appendChild(viewSweep);
+
+      function revealView(name) {
+        Object.entries(VIEWS).forEach(([key, view]) => {
+          $(view.id).style.display = key === name ? view.display : "none";
+        });
+        $("page-title").textContent = VIEWS[name].title;
+        if (REDUCED_MOTION) return;
+
+        if (window.hudDecode) window.hudDecode($("page-title"), 450);
+
+        // The dashboard's panels already arrive one by one on their own.
+        if (name !== "CORE") {
+          $(VIEWS[name].id).animate(
+            [
+              { opacity: 0, transform: "translateY(16px)", filter: "blur(4px)" },
+              { opacity: 1, transform: "none", filter: "none" },
+            ],
+            { duration: 420, easing: CHAT_EASING },
+          );
+        }
+
+        const main = document.querySelector(".main").getBoundingClientRect();
+        viewSweep.style.left = main.left + "px";
+        viewSweep.style.width = main.width + "px";
+        viewSweep.classList.remove("run");
+        void viewSweep.offsetWidth; // restart the sweep
+        viewSweep.classList.add("run");
+      }
+
+      function switchView(name) {
+        const leaving = $(VIEWS[currentView].id);
+        currentView = name;
+
+        // A second click while the old view is still fading: go straight
+        // to the newest choice.
+        if (viewLeaving) {
+          viewLeaving.cancel();
+          viewLeaving = null;
+          revealView(name);
+          return;
+        }
+
+        if (REDUCED_MOTION) {
+          revealView(name);
+          return;
+        }
+
+        const fade = leaving.animate(
+          [
+            { opacity: 1, transform: "none", filter: "none" },
+            { opacity: 0, transform: "translateY(-10px)", filter: "blur(3px)" },
+          ],
+          { duration: 170, easing: "ease-in", fill: "forwards" },
+        );
+        viewLeaving = fade;
+        fade.finished.then(
+          () => {
+            viewLeaving = null;
+            revealView(name);
+            fade.cancel();
+          },
+          () => {}, // cancelled by a newer click, which took over
+        );
+      }
+
       function showPanel(panel) {
         document.querySelectorAll(".nav").forEach((button) => {
           button.classList.toggle("active", button.dataset.panel === panel);
         });
 
         if (panel === "CORE") {
-          $("core-view").style.display = "";
-          $("memory-view").style.display = "none";
-          $("actions-view").style.display = "none";
-          $("page-title").textContent = "Central Command";
+          if (currentView !== "CORE") switchView("CORE");
           return;
         }
 
         if (panel === "ACTIONS") {
-          $("core-view").style.display = "none";
-          $("memory-view").style.display = "none";
-          $("actions-view").style.display = "block";
-          $("page-title").textContent = "Actions & Approvals";
-
+          if (currentView !== "ACTIONS") switchView("ACTIONS");
           loadActions();
-
           return;
         }
 
         if (panel === "MEMORY") {
-          $("core-view").style.display = "none";
-          $("actions-view").style.display = "none";
-          $("memory-view").style.display = "block";
-          $("page-title").textContent = "Memory Management";
-
+          if (currentView !== "MEMORY") switchView("MEMORY");
           loadMemories();
           loadSuggestions();
-
           return;
         }
 
@@ -3105,5 +3257,6 @@
         }
       }, 5000);
     </script>
+    <script src="{{ url_for('static', filename='effects.js') }}"></script>
   </body>
 </html>

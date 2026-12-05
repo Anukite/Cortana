@@ -18,17 +18,24 @@ html = response.get_data(as_text=True)
 check("page loads", response.status_code == 200)
 check("page uses the assistant name", f"<title>{core_module.ASSISTANT_NAME} |" in html)
 check("no leftover template tags", "{{" not in html and "{%" not in html)
+check("effects are loaded", "effects.css" in html and "effects.js" in html)
 
 # A syntax error anywhere in the page script stops the whole interface
 # (empty dashboard, frozen clock). Node.js can check it without a browser.
-script = html[html.index("<script>") + len("<script>"):html.rindex("</script>")]
+def inline_script(text):
+    """The page's own script block (not the <script src=...> tags)."""
+    start = text.index("<script>") + len("<script>")
+    return text[start:text.index("</script>", start)]
+
+
+script = inline_script(html)
 script_file = TEMP_DIR / "page.js"
 script_file.write_text(script, encoding="utf-8")
 
 # Editors check the template file itself, before Flask fills it in, so
 # template code inside the script shows up there as errors.
 template = (PROJECT_ROOT / "templates" / "index.html").read_text(encoding="utf-8")
-raw_script = template[template.index("<script>") + len("<script>"):template.rindex("</script>")]
+raw_script = inline_script(template)
 check("script in the template file has no template code",
       "{{" not in raw_script and "{%" not in raw_script)
 
@@ -39,7 +46,8 @@ node = shutil.which("node")
 
 if node:
     for label, file in [("page JavaScript has no syntax errors", script_file),
-                        ("template file's JavaScript has no syntax errors", raw_file)]:
+                        ("template file's JavaScript has no syntax errors", raw_file),
+                        ("effects script has no syntax errors", PROJECT_ROOT / "static" / "effects.js")]:
         result = subprocess.run([node, "--check", str(file)], capture_output=True, text=True)
         check(label, result.returncode == 0)
         if result.returncode != 0:

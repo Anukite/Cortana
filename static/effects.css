@@ -1,0 +1,641 @@
+/* =================================
+   HUD EFFECTS (see static/effects.js)
+   body[data-core-state] is idle, thinking, speaking, listening or error.
+================================= */
+
+/* 1. LIVE BACKGROUND */
+
+#hud-particles,
+.hud-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+
+#hud-particles {
+  width: 100%;
+  height: 100%;
+}
+
+/* A faint grid drifting slowly, fading out towards the edges. */
+.hud-backdrop {
+  inset: -48px 0 0 -48px;
+  will-change: transform;
+  background-image:
+    linear-gradient(#64dcff0b 1px, transparent 1px),
+    linear-gradient(90deg, #64dcff0b 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse at 60% 30%, #000 0%, transparent 75%);
+  animation: grid-drift 40s linear infinite;
+}
+
+/* A scan line moving down the screen now and then. */
+.hud-backdrop::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 120px;
+  top: 0;
+  transform: translateY(-120px);
+  background: linear-gradient(to bottom, transparent, #64dcff10 85%, #64dcff30);
+  animation: screen-scan 11s linear infinite;
+}
+
+@keyframes grid-drift {
+  to {
+    transform: translate(48px, 48px);
+  }
+}
+
+@keyframes screen-scan {
+  0% {
+    transform: translateY(-120px);
+  }
+  60%,
+  100% {
+    transform: translateY(100vh);
+  }
+}
+
+/* The sidebar lets the background shine through a little. */
+.sidebar {
+  background: #06111ce6;
+}
+
+/* Errors: a short red flash around the edges. */
+body[data-core-state="error"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 120px #ff4d4d55;
+  animation: error-flash 0.9s ease-out both;
+  z-index: 999;
+}
+
+@keyframes error-flash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.25;
+  }
+}
+
+/* 2. BOOT SEQUENCE (once per browser session) */
+
+.boot-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at center, #0b2233 0%, #03080e 70%);
+  transition:
+    opacity 0.6s ease,
+    visibility 0.6s;
+}
+
+.boot-screen.done {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.boot-inner {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  font-family: Orbitron;
+  letter-spacing: 3px;
+}
+
+.boot-ring {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 2px solid #64dcff22;
+  border-top-color: var(--cyan);
+  border-right-color: var(--cyan);
+  box-shadow:
+    0 0 30px #37cfff44,
+    inset 0 0 20px #37cfff33;
+  display: grid;
+  place-items: center;
+  animation: boot-spin 1s linear infinite;
+}
+
+.boot-ring b {
+  font: 600 34px Orbitron;
+  color: var(--cyan);
+  text-shadow: 0 0 18px #37cfff;
+  animation: boot-spin 1s linear infinite reverse;
+}
+
+.boot-name {
+  font-size: 20px;
+  color: var(--white);
+  text-shadow: 0 0 14px #36bde9;
+}
+
+.boot-bar {
+  width: 220px;
+  height: 2px;
+  background: #15374a;
+  overflow: hidden;
+}
+
+.boot-bar span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--blue), var(--cyan));
+  box-shadow: 0 0 10px var(--cyan);
+  animation: boot-load 1.6s cubic-bezier(0.6, 0, 0.3, 1) both;
+}
+
+.boot-lines {
+  display: grid;
+  gap: 6px;
+  font-size: 9px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.boot-lines span {
+  opacity: 0;
+  animation: boot-line 0.3s ease forwards;
+}
+
+.boot-lines span:nth-child(1) {
+  animation-delay: 0.3s;
+}
+.boot-lines span:nth-child(2) {
+  animation-delay: 0.7s;
+}
+.boot-lines span:nth-child(3) {
+  animation-delay: 1.1s;
+}
+.boot-lines span:nth-child(3) {
+  color: var(--green);
+}
+
+@keyframes boot-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes boot-load {
+  from {
+    width: 0;
+  }
+  to {
+    width: 100%;
+  }
+}
+
+@keyframes boot-line {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 3. PANELS: corner brackets and a light running along the heading */
+
+.panel {
+  position: relative;
+}
+
+.hud-corners {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  --c: #64dcffaa;
+  --len: 14px;
+  background:
+    linear-gradient(var(--c), var(--c)) top left / var(--len) 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) top left / 2px var(--len) no-repeat,
+    linear-gradient(var(--c), var(--c)) top right / var(--len) 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) top right / 2px var(--len) no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom left / var(--len) 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom left / 2px var(--len) no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom right / var(--len) 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom right / 2px var(--len) no-repeat;
+  opacity: 0.6;
+  transition:
+    opacity 0.3s ease,
+    --len 0.3s ease;
+}
+
+@property --len {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 14px;
+}
+
+.panel:hover > .hud-corners {
+  --len: 26px;
+  opacity: 1;
+}
+
+body[data-core-state="thinking"] .hud-corners,
+body[data-core-state="speaking"] .hud-corners {
+  opacity: 0.95;
+}
+
+body[data-core-state="listening"] .hud-corners {
+  --c: #5ce0acbb;
+  opacity: 0.95;
+}
+
+body[data-core-state="error"] .hud-corners {
+  --c: #ff6e6ecc;
+  opacity: 1;
+}
+
+.panel-heading {
+  position: relative;
+  gap: 14px;
+}
+
+.panel-heading::before {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 30%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+  box-shadow: 0 0 8px var(--cyan);
+  transform: translateX(-110%);
+  animation: heading-sweep 7s ease-in-out infinite;
+  animation-delay: var(--sweep-delay, 0s);
+}
+
+/* The running light goes faster while she's busy. */
+body[data-core-state="thinking"] .panel-heading::before {
+  animation-duration: 1.6s;
+}
+
+@keyframes heading-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  40%,
+  100% {
+    transform: translateX(340%);
+  }
+}
+
+/* 4. SIDEBAR */
+
+.brand-mark {
+  position: relative;
+}
+
+.brand-mark::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 1px dashed #64dcff66;
+  animation: boot-spin 14s linear infinite;
+}
+
+.nav {
+  position: relative;
+  overflow: hidden;
+  transition:
+    background 0.25s ease,
+    color 0.25s ease,
+    transform 0.25s ease;
+}
+
+.nav:hover {
+  transform: translateX(3px);
+  color: var(--white);
+}
+
+.nav.active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, #64dcff22 50%, transparent 70%);
+  transform: translateX(-100%);
+  animation: nav-shine 4.5s ease-in-out infinite;
+}
+
+@keyframes nav-shine {
+  0% {
+    transform: translateX(-100%);
+  }
+  35%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* 5. CORE: a voice waveform under her name */
+
+.core-caption {
+  bottom: 8px;
+}
+
+.voice-wave {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+  margin-top: 4px;
+}
+
+.voice-wave i {
+  width: 3px;
+  height: 16px;
+  transform: scaleY(0.2);
+  border-radius: 2px;
+  background: var(--cyan);
+  box-shadow: 0 0 6px var(--cyan);
+  opacity: 0.5;
+  transition: transform 0.3s ease;
+}
+
+body[data-core-state="speaking"] .voice-wave i,
+body[data-core-state="listening"] .voice-wave i {
+  opacity: 1;
+  animation: wave 0.9s ease-in-out infinite;
+}
+
+body[data-core-state="listening"] .voice-wave i {
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+}
+
+body[data-core-state="thinking"] .voice-wave i {
+  opacity: 1;
+  animation: wave-think 1.2s ease-in-out infinite;
+}
+
+.voice-wave i:nth-child(2) { animation-delay: -0.75s; }
+.voice-wave i:nth-child(3) { animation-delay: -0.3s; }
+.voice-wave i:nth-child(4) { animation-delay: -0.6s; }
+.voice-wave i:nth-child(5) { animation-delay: -0.15s; }
+.voice-wave i:nth-child(6) { animation-delay: -0.45s; }
+.voice-wave i:nth-child(7) { animation-delay: -0.85s; }
+
+/* Thinking: a dot of light travelling along the line. */
+body[data-core-state="thinking"] .voice-wave i:nth-child(n) {
+  animation-delay: calc(var(--i) * 0.12s);
+}
+
+@keyframes wave {
+  0%,
+  100% {
+    transform: scaleY(0.2);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes wave-think {
+  0%,
+  60%,
+  100% {
+    transform: scaleY(0.2);
+    opacity: 0.4;
+  }
+  30% {
+    transform: scaleY(0.55);
+    opacity: 1;
+  }
+}
+
+/* 6. CHAT */
+
+.message {
+  position: relative;
+  overflow: hidden;
+}
+
+/* Your messages come in from the right and look calmer. */
+.message.user {
+  animation: user-arrive 0.35s ease both;
+}
+
+@keyframes user-arrive {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Her messages: a scan of light passes over them as they arrive. */
+.message.assistant::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, #64dcff1c 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: message-scan 1.1s ease-out 0.15s both;
+  pointer-events: none;
+}
+
+@keyframes message-scan {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* A blinking cursor at the end of a reply while it's being written. */
+.message.streaming p::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: -2px;
+  background: var(--cyan);
+  box-shadow: 0 0 8px var(--cyan);
+  animation: cursor-blink 0.8s steps(1) infinite;
+}
+
+@keyframes cursor-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* The message box glows a little when you type in it. */
+.composer {
+  position: relative;
+}
+
+.composer input {
+  transition:
+    border-color 0.25s ease,
+    box-shadow 0.25s ease;
+}
+
+.composer input:focus {
+  border-color: var(--cyan);
+  box-shadow:
+    0 0 0 1px #64dcff44,
+    0 0 18px #37cfff33;
+  outline: none;
+}
+
+/* While she works, a light runs along the top of the message box. */
+.composer::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 25%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+  box-shadow: 0 0 10px var(--cyan);
+  opacity: 0;
+}
+
+.chat-panel.processing .composer::before {
+  opacity: 1;
+  animation: composer-run 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes composer-run {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+/* New activity rows flash briefly. */
+.activity-row:first-child {
+  animation: row-flash 1.4s ease-out;
+}
+
+@keyframes row-flash {
+  from {
+    background: #64dcff1f;
+  }
+  to {
+    background: transparent;
+  }
+}
+
+/* 7. TOP BAR: the clock ticks with a soft glow */
+
+#clock {
+  text-shadow: 0 0 8px #37cfff88;
+}
+
+/* 8. EXPANDING THE CHAT: the backdrop fades in and out */
+
+.chat-placeholder {
+  grid-column: 1 / -1;
+}
+
+body.chat-expanded::before {
+  /* A blur here would be redone every frame (the orb keeps moving
+     behind it), so a darker plain backdrop is used instead. */
+  backdrop-filter: none;
+  background: rgba(2, 7, 14, 0.9);
+  animation: backdrop-in 0.35s ease both;
+}
+
+body.chat-collapsing::before {
+  animation: backdrop-out 0.42s ease both;
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes backdrop-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* 9. SWITCHING TABS: a scan line sweeps over the new view */
+
+.view-sweep {
+  position: fixed;
+  left: 0;
+  width: 100%;
+  top: 0;
+  height: 2px;
+  pointer-events: none;
+  z-index: 5;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--cyan) 20%, #e5f7ff 50%, var(--cyan) 80%, transparent);
+  box-shadow:
+    0 0 14px var(--cyan),
+    0 0 40px #37cfff88;
+}
+
+.view-sweep.run {
+  animation: view-sweep 0.65s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@keyframes view-sweep {
+  0% {
+    transform: translateY(70px);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translateY(calc(100vh - 30px));
+    opacity: 0;
+  }
+}
+
+/* NO MOTION when the system asks for less of it. */
+@media (prefers-reduced-motion: reduce) {
+  .hud-backdrop,
+  .hud-backdrop::after,
+  .hud-corners,
+  .panel-heading::before,
+  .brand-mark::before,
+  .nav.active::after,
+  .voice-wave i,
+  .message.user,
+  .message.assistant::after,
+  .message.streaming p::after,
+  .composer::before,
+  .activity-row:first-child,
+  .view-sweep.run,
+  body.chat-expanded::before,
+  body.chat-collapsing::before,
+  body[data-core-state="error"]::after {
+    animation: none !important;
+  }
+
+  .panel-heading::before,
+  .message.assistant::after,
+  .composer::before {
+    display: none;
+  }
+}
