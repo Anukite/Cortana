@@ -22,6 +22,7 @@ from assistant.web_search import make_web_search
 from assistant.files import (
     FileArea, WRITE_MODES, MAX_WRITE_CHARS, default_files_dir
 )
+from assistant.reminders import MAX_TEXT, ReminderError, parse_when
 
 
 # -------------------------
@@ -172,6 +173,7 @@ def register_builtin_tools(registry, core):
     ))
 
     register_file_tools(registry, core)
+    register_reminder_tools(registry, core.reminders)
 
 
 def register_file_tools(registry, core):
@@ -292,4 +294,106 @@ def register_file_tools(registry, core):
         },
         summarize=area.describe_write,
         precheck=area.precheck_write
+    ))
+
+
+# -------------------------
+# REMINDERS (personal: run immediately, easy to cancel)
+# -------------------------
+
+def register_reminder_tools(registry, reminders):
+
+    def set_reminder(text, in_minutes=None, at=None):
+        try:
+            due = parse_when(at=at, in_minutes=in_minutes)
+            reminder = reminders.add(text, due)
+        except ReminderError as error:
+            raise ToolInputError(str(error)) from None
+        return {
+            "reminder_id": reminder["id"],
+            "text": reminder["text"],
+            "due": reminder["when"],
+            "in": reminder["wait"],
+        }
+
+    def list_reminders():
+        upcoming = reminders.upcoming()
+        return {
+            "reminders": [
+                {"reminder_id": r["id"], "text": r["text"], "due": r["when"], "in": r["wait"]}
+                for r in upcoming
+            ],
+            "count": len(upcoming),
+        }
+
+    def cancel_reminder(reminder_id):
+        cancelled = reminders.cancel(reminder_id)
+        if not cancelled:
+            raise ToolInputError(
+                f"There's no upcoming reminder #{reminder_id}; use list_reminders to see them."
+            )
+        return {"cancelled": reminder_id, "text": cancelled["text"]}
+
+    def describe_set(args):
+        when = (
+            f"at {args['at']}" if args.get("at")
+            else f"in {args['in_minutes']:g} minutes" if args.get("in_minutes") is not None
+            else ""
+        )
+        return f"Remind you {when}: {args.get('text', '')}".replace("  ", " ")
+
+    registry.register(Tool(
+        name="set_reminder",
+        description=(
+            "Set a reminder or a timer. When it's due, the assistant says it "
+            "aloud and shows it, even if its window is hidden. Use in_minutes "
+            "for 'in 20 minutes' / timers (decimals are fine: 0.5 = 30 "
+            "seconds), or at for a clock time. Give exactly one of them. "
+            "Confirm the time from the result (its 'due' field) to the user."
+        ),
+        function=set_reminder,
+        risk="personal",
+        params={
+            "text": Param(
+                "string",
+                "What to remind the user of, short, e.g. 'Check the oven' "
+                "or 'Timer: 5 minutes are up'.",
+                max_length=MAX_TEXT,
+            ),
+            "in_minutes": Param(
+                "number",
+                "Minutes from now.",
+                required=False, minimum=0.05, maximum=527040,
+            ),
+            "at": Param(
+                "string",
+                "Local date and time, 'YYYY-MM-DD HH:MM' (24-hour), or just "
+                "'HH:MM' for the next time it's that time. Use the current "
+                "time from the instructions to work out dates like 'tomorrow'.",
+                required=False, max_length=40,
+            ),
+        },
+        summarize=describe_set,
+    ))
+
+    registry.register(Tool(
+        name="list_reminders",
+        description="List the user's upcoming reminders and timers with their ids and times.",
+        function=list_reminders,
+        risk="read",
+        summarize=lambda args: "List your reminders",
+    ))
+
+    registry.register(Tool(
+        name="cancel_reminder",
+        description=(
+            "Cancel an upcoming reminder or timer by its id (call "
+            "list_reminders first if you don't know the id)."
+        ),
+        function=cancel_reminder,
+        risk="personal",
+        params={
+            "reminder_id": Param("integer", "The reminder's id.", minimum=1),
+        },
+        summarize=lambda args: f"Cancel reminder #{args.get('reminder_id')}",
     ))

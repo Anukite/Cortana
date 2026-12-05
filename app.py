@@ -1,5 +1,6 @@
 
 import json
+import threading
 import time
 
 from flask import Flask, Response, render_template, request, jsonify
@@ -9,6 +10,8 @@ from assistant.core import (
 )
 from assistant.files import MAX_ATTACHED_FILES, UPLOADS_FOLDER
 from assistant.local_voice import LocalVoice, LOCAL_VOICES, LOCAL_VOICE_STYLES, LOCAL_SAMPLE_RATE
+from assistant.announcer import Announcer
+from assistant.reminders import ReminderError, parse_when
 from assistant.toolkit import ToolInputError
 from assistant.monitor import get_system_stats
 from assistant.activity import ActivityLog
@@ -21,6 +24,7 @@ app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
 
 core = AssistantCore()
 local_voice = LocalVoice()   # Kokoro on this PC (setup_local_voice.ps1)
+announcer = Announcer(local_voice)
 activity = ActivityLog()
 
 activity.add("SYSTEM", f"{ASSISTANT_NAME} interface initialized")
@@ -438,6 +442,74 @@ def stream_audio(first, chunks, sample_rate, label):
     )
 
 
+# -------------------------
+# REMINDERS
+# -------------------------
+
+def reminders_due(fired):
+    """The reminder clock calls this when reminders go off."""
+    for reminder in fired:
+        late = " (missed while she was off)" if reminder["missed"] else ""
+        activity.add("REMINDER", f"{reminder['text']}{late}")
+    threading.Thread(target=announcer.announce, args=(fired,), daemon=True).start()
+
+
+core.reminders.listeners.append(reminders_due)
+
+
+def start_background_jobs():
+    """Starts the reminder clock (the app and the desktop app call this)."""
+    core.reminders.speaks_aloud = announcer.will_speak()
+    if core.reminders.speaks_aloud:
+        local_voice.warm_up()
+    core.reminders.start_clock()
+
+
+@app.get("/api/reminders")
+def list_reminders():
+    return jsonify({
+        "upcoming": core.reminders.upcoming(),
+        "alerts": core.reminders.alerts(),
+    })
+
+
+@app.post("/api/reminders")
+def add_reminder():
+    data = request.get_json(silent=True) or {}
+    try:
+        minutes = float(data.get("in_minutes"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Give the number of minutes."}), 400
+    try:
+        reminder = core.reminders.add(data.get("text"), parse_when(in_minutes=minutes))
+    except ReminderError as error:
+        return jsonify({"error": str(error)}), 400
+    activity.add("REMINDER", f"Set: {reminder['text']} ({reminder['when']})")
+    return jsonify(reminder), 201
+
+
+def reminder_change(change, reminder_id):
+    reminder = change(reminder_id)
+    if reminder is None:
+        return jsonify({"error": "That reminder can't be changed (it may be gone already)."}), 404
+    return jsonify(reminder)
+
+
+@app.post("/api/reminders/<int:reminder_id>/done")
+def dismiss_reminder(reminder_id):
+    return reminder_change(core.reminders.dismiss, reminder_id)
+
+
+@app.post("/api/reminders/<int:reminder_id>/snooze")
+def snooze_reminder(reminder_id):
+    return reminder_change(core.reminders.snooze, reminder_id)
+
+
+@app.delete("/api/reminders/<int:reminder_id>")
+def cancel_reminder(reminder_id):
+    return reminder_change(core.reminders.cancel, reminder_id)
+
+
 @app.errorhandler(413)
 def upload_too_large(error):
     return jsonify({"error": "That file is too large to attach (max 25 MB)."}), 413
@@ -785,6 +857,7 @@ def reject_action(action_id):
 if __name__ == "__main__":
 
     print(f"{ASSISTANT_NAME} files folder: {core.files.root}")
+    start_background_jobs()
 
     app.run(
         host="127.0.0.1",

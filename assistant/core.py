@@ -5,6 +5,7 @@ import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 from dotenv import load_dotenv
 from google import genai
@@ -15,6 +16,7 @@ from assistant.memory import MemoryStore
 from assistant.toolkit import ToolRegistry, ToolInputError, split_attachments
 from assistant.actions import ActionStore
 from assistant.builtin_tools import register_builtin_tools
+from assistant.reminders import Reminders
 
 load_dotenv()
 
@@ -56,6 +58,13 @@ How you talk:
   character from the show, quote its scripts, or invent a backstory of
   missions and events you were part of.
 """
+
+def current_time_line():
+    """'Saturday 2026-12-05 10:52 (UTC+01:00)': so she can work out dates."""
+    now = datetime.now().astimezone()
+    offset = now.strftime("%z")
+    return f"{now:%A %Y-%m-%d %H:%M} (UTC{offset[:3]}:{offset[3:]})"
+
 
 SYSTEM_PROMPT = f"""You are {ASSISTANT_NAME}, the user's personal AI assistant.
 Your name is {ASSISTANT_NAME}. Older messages in the conversation may call you
@@ -108,6 +117,19 @@ FILE RULES:
   you overwrite it, and say what will change.
 - Writing needs approval: say in one sentence what you'll write and
   where, then let the approval card do the rest.
+
+REMINDER RULES:
+- Use set_reminder for reminders and timers ("remind me in 20 minutes
+  to...", "set a timer for 5 minutes", "remind me tomorrow at 9 to...").
+  They run right away, no approval needed, and the user can cancel them.
+- Work out dates from CURRENT TIME at the end of these instructions.
+  If the time is unclear ("later", "in the evening"), ask instead of
+  guessing.
+- After setting one, confirm what and when in one short sentence, using
+  the "due" the tool returned. Don't promise anything else (no repeats,
+  no sounds).
+- To cancel or change one, use list_reminders for its id, then
+  cancel_reminder (and set_reminder again for a new time).
 
 APPROVAL RULES:
 - Tools that change something or send something need the user's approval.
@@ -289,6 +311,7 @@ class AssistantCore:
     def __init__(self):
 
         self.memory = MemoryStore()
+        self.reminders = Reminders()
 
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
         self.model = os.getenv("GEMINI_MODEL", "").strip()
@@ -1174,6 +1197,7 @@ If nothing is worth remembering:
                 SYSTEM_PROMPT
                 + "\n\nLONG-TERM MEMORY CONTEXT:\n"
                 + self.get_memory_context()
+                + "\n\nCURRENT TIME: " + current_time_line()
             ),
             tools=self.tools,
             tool_config=types.ToolConfig(

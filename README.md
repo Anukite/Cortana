@@ -131,6 +131,17 @@ available to you, replace it with one listed in Google AI Studio.
   stops by itself when you pause, and silence is never sent. Edge's "online"
   voices send the reply text to Microsoft; Windows' own voice (Zira) works
   offline.
+- **Reminders & timers:** "remind me in 20 minutes to check the oven",
+  "set a timer for 5 minutes", "remind me tomorrow at 9 to call the bank".
+  They run right away (no approval card) and are listed on the
+  **Automation** tab, where you can also add or cancel them. When one is
+  due she plays a soft chime and says it in Heart's voice, even with her
+  window hidden (without the local voice, the page reads it with the
+  chosen voice), shows it at the top right with **Snooze 5 min** /
+  **Done**, and the desktop app also shows a Windows notification. They're
+  saved in the database, so they survive a restart; one that came due while
+  she was off is announced as missed when she starts. She's told the
+  current date and time so she can work out "tomorrow".
 - **Approvals:** read-only tools run immediately. Tools that change or send
   something (risk level `write` or `external`) show an approval card in chat
   and on the **Actions** page, and run only after you approve. Requests expire
@@ -163,6 +174,8 @@ available to you, replace it with one listed in Google AI Studio.
 - `assistant/builtin_tools.py` — the tools the assistant can use (add new ones here)
 - `assistant/web_search.py` — web search via Tavily or Gemini Google Search
 - `assistant/actions.py` — action log and approval queue
+- `assistant/reminders.py`, `assistant/announcer.py` — reminders and timers,
+  and saying them out loud when due
 - `assistant/files.py` — file tools, locked to the files folder
 - `assistant/documents.py` — text from PDF and Word files
 - `tests/` — automated tests (see below)

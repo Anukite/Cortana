@@ -10,6 +10,8 @@ Every tool is declared once, in one place, with:
 
 Risk levels:
 - "read":     only looks at information. Runs immediately.
+- "personal": changes only the assistant's own notes for the user, such
+              as reminders, which are easy to undo. Runs immediately.
 - "write":    changes something on this computer. Needs approval.
 - "external": sends something outside this computer (email, messages,
               posts, purchases). Needs approval.
@@ -21,7 +23,7 @@ from typing import Any, Callable
 from google.genai import types
 
 
-RISK_LEVELS = ("read", "write", "external")
+RISK_LEVELS = ("read", "personal", "write", "external")
 APPROVAL_REQUIRED = ("write", "external")
 
 _SCHEMA_TYPES = {

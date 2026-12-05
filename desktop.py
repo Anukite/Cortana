@@ -47,6 +47,7 @@ def server_is_up(port, timeout=0.3):
 def start_server(app_module):
     """Runs the local server in the background (stops with the window)."""
     print(f"{app_module.ASSISTANT_NAME} files folder: {app_module.core.files.root}")
+    app_module.start_background_jobs()
     thread = threading.Thread(
         target=lambda: app_module.app.run(
             host="127.0.0.1", port=app_module.PORT, debug=False, use_reloader=False
@@ -345,8 +346,9 @@ class Background:
     """Icon by the clock, the shortcut, and closing to the icon instead of
     quitting (see desktop_background.py)."""
 
-    def __init__(self, window):
+    def __init__(self, window, reminders=None):
         self.window = window
+        self.reminders = reminders  # None if another process runs the server
         self.tray = None
         self.hwnd = None
         self.signal = None
@@ -373,6 +375,7 @@ class Background:
                 autostart_on=background.autostart_is_on(),
                 on_autostart=self.set_autostart,
             )
+            self.tray.BalloonTipClicked += lambda sender, args: self.show()
             # Windows shutting down or signing out: really close.
             from Microsoft.Win32 import SystemEvents  # pyright: ignore
             SystemEvents.SessionEnding += lambda sender, args: setattr(self, "quitting", True)
@@ -385,6 +388,25 @@ class Background:
             return
 
         self.signal = background.ShowSignal(self.show)
+        if self.reminders is not None:
+            self.reminders.listeners.append(self.notify)
+
+    def notify(self, fired):
+        """A Windows notification for reminders that went off."""
+        from System import Func, Type  # pyright: ignore
+        from System.Windows.Forms import ToolTipIcon  # pyright: ignore
+
+        title = "Reminder" if len(fired) == 1 else f"{len(fired)} reminders"
+        if any(r["missed"] for r in fired):
+            title += " (missed while Cortana was off)"
+        text = "\n".join(r["text"] for r in fired)[:250]
+
+        def show_it():
+            if self.tray is not None:
+                self.tray.ShowBalloonTip(10000, title, text, ToolTipIcon.Info)
+            return None
+
+        self.window.native.Invoke(Func[Type](show_it))
 
     def on_closing(self):
         """Closing the window hides it by the clock (Quit is in the icon's menu)."""
@@ -444,16 +466,17 @@ def main():
 
     import app as app_module
 
-    if server_is_up(app_module.PORT):
+    own_server = not server_is_up(app_module.PORT)
+    if own_server:
+        start_server(app_module)
+    else:
         # e.g. run_windows.bat is running: use that server.
         print("Server already running; opening the window.")
-    else:
-        start_server(app_module)
 
     base_url = f"http://127.0.0.1:{app_module.PORT}"
     window = create_window(base_url, WINDOW_TITLE, hidden=start_hidden)
 
-    extras = Background(window)
+    extras = Background(window, reminders=app_module.core.reminders if own_server else None)
     window.events.closing += extras.on_closing
 
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)

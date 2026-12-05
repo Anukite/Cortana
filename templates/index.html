@@ -410,6 +410,86 @@
         color: #e0707f;
       }
 
+      .risk-tag.personal {
+        color: #7fd6a4;
+      }
+
+      /* REMINDERS */
+      .reminder-form {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin: 6px 0 4px;
+        color: #8ba9b9;
+      }
+
+      .reminder-form input {
+        padding: 10px 12px;
+        border: 1px solid #28516a;
+        border-radius: 5px;
+        background: rgba(5, 18, 28, 0.85);
+        color: #d9eaf2;
+        font: inherit;
+      }
+
+      .reminder-form #reminder-text {
+        flex: 1 1 260px;
+      }
+
+      .reminder-form #reminder-minutes {
+        width: 80px;
+      }
+
+      .reminder-row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .reminder-row .memory-content {
+        flex: 1;
+      }
+
+      .reminder-when {
+        color: #55c9ed;
+        font-size: 13px;
+        white-space: nowrap;
+      }
+
+      .reminder-alerts {
+        position: fixed;
+        top: 18px;
+        right: 18px;
+        z-index: 60;
+        display: grid;
+        gap: 10px;
+        width: min(360px, calc(100vw - 36px));
+      }
+
+      .reminder-alert {
+        padding: 14px 16px;
+        border: 1px solid #43d2ff;
+        border-radius: 9px;
+        background: linear-gradient(145deg, #0d2a3d, #071722);
+        box-shadow: 0 10px 35px #0008, 0 0 22px #43d2ff33;
+        animation: reminder-in 0.35s ease-out;
+      }
+
+      .reminder-alert .action-label {
+        color: #43d2ff;
+      }
+
+      .reminder-alert .memory-content {
+        margin: 6px 0 10px;
+        font-size: 17px;
+      }
+
+      @keyframes reminder-in {
+        from { opacity: 0; transform: translateY(-12px) scale(0.98); }
+        to { opacity: 1; transform: none; }
+      }
+
       .status-tag.completed {
         color: #5fd19f;
       }
@@ -730,6 +810,7 @@
   >
     <div class="hud-backdrop" aria-hidden="true"></div>
     <canvas id="hud-particles" aria-hidden="true"></canvas>
+    <div class="reminder-alerts" id="reminder-alerts" aria-live="assertive"></div>
 
     <div class="boot-screen" id="boot-screen" aria-hidden="true">
       <div class="boot-inner">
@@ -768,7 +849,8 @@
         </button>
 
         <button class="nav" data-panel="AUTOMATION">
-          <span>⌘</span> Automation <i>PLANNED</i>
+          <span>⌘</span> Automation
+          <i class="nav-badge" id="reminder-badge" hidden>0</i>
         </button>
 
         <button class="nav" data-panel="COMPUTER">
@@ -1130,6 +1212,36 @@
           <h3>Action Log</h3>
 
           <div id="action-log" class="action-log">
+            <div class="memory-empty">Loading...</div>
+          </div>
+        </section>
+
+        <section class="memory-view panel" id="automation-view">
+          <div class="panel-heading">
+            <span>07 / AUTOMATION</span>
+            <span class="live-tag">● CONNECTED</span>
+          </div>
+
+          <div class="memory-heading">
+            <h2>Reminders &amp; Timers</h2>
+            <div class="memory-subtitle">
+              Ask {{ assistant_name }} ("remind me in 20 minutes to check the
+              oven", "set a timer for 5 minutes") or add one here. When one is
+              due she says it out loud, even with her window hidden.
+            </div>
+          </div>
+
+          <form class="reminder-form" id="reminder-form">
+            <input id="reminder-text" maxlength="200" placeholder="Remind me to..." required />
+            <span>in</span>
+            <input id="reminder-minutes" type="number" min="0.1" step="any" value="10" required />
+            <span>minutes</span>
+            <button class="memory-button" type="submit">+ Add</button>
+          </form>
+          <div class="memory-status" id="reminder-status"></div>
+
+          <h3>Upcoming</h3>
+          <div id="reminder-list" class="memory-list">
             <div class="memory-empty">Loading...</div>
           </div>
         </section>
@@ -2655,6 +2767,7 @@
         CORE: { id: "core-view", display: "", title: "Central Command" },
         MEMORY: { id: "memory-view", display: "block", title: "Memory Management" },
         ACTIONS: { id: "actions-view", display: "block", title: "Actions & Approvals" },
+        AUTOMATION: { id: "automation-view", display: "block", title: "Automation" },
       };
       let currentView = "CORE";
       let viewLeaving = null; // the fade-out in progress, if any
@@ -2747,6 +2860,12 @@
           if (currentView !== "MEMORY") switchView("MEMORY");
           loadMemories();
           loadSuggestions();
+          return;
+        }
+
+        if (panel === "AUTOMATION") {
+          if (currentView !== "AUTOMATION") switchView("AUTOMATION");
+          refreshReminders();
           return;
         }
 
@@ -3579,6 +3698,150 @@
       loadChats().then(() => {
         if (chatList.length) openChat(chatList[0].id);
       });
+
+      /* REMINDERS
+         The server's clock fires them; this page shows each one that went
+         off as an alert (Snooze / Done), lists the upcoming ones on the
+         Automation tab, and reads an alert aloud itself only when the
+         server couldn't (no local voice). */
+      const REMINDERS_READ = "cortana.reminders.read";
+      const remindersRead = new Set(JSON.parse(localStorage.getItem(REMINDERS_READ) || "[]"));
+
+      function markReminderRead(id) {
+        remindersRead.add(id);
+        localStorage.setItem(REMINDERS_READ, JSON.stringify([...remindersRead].slice(-100)));
+      }
+
+      async function reminderRequest(url, options = {}) {
+        const response = await fetch(url, options);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "That didn't work.");
+        return data;
+      }
+
+      function renderReminderAlerts(alerts) {
+        const box = $("reminder-alerts");
+        const shown = new Set(alerts.map((r) => String(r.id)));
+        box.querySelectorAll(".reminder-alert").forEach((card) => {
+          if (!shown.has(card.dataset.id)) card.remove();
+        });
+
+        alerts.forEach((reminder) => {
+          if (box.querySelector(`[data-id="${reminder.id}"]`)) return;
+
+          const card = document.createElement("div");
+          card.className = "reminder-alert";
+          card.dataset.id = reminder.id;
+
+          const label = document.createElement("div");
+          label.className = "action-label";
+          label.textContent = reminder.missed ? "⏰ MISSED WHILE SHE WAS OFF" : "⏰ REMINDER";
+
+          const text = document.createElement("div");
+          text.className = "memory-content";
+          text.textContent = reminder.text;
+
+          const buttons = document.createElement("div");
+          buttons.className = "memory-actions";
+          const snooze = document.createElement("button");
+          snooze.className = "memory-button";
+          snooze.textContent = "Snooze 5 min";
+          snooze.addEventListener("click", () =>
+            reminderRequest(`/api/reminders/${reminder.id}/snooze`, { method: "POST" })
+              .finally(refreshReminders));
+          const done = document.createElement("button");
+          done.className = "memory-button";
+          done.textContent = "Done";
+          done.addEventListener("click", () =>
+            reminderRequest(`/api/reminders/${reminder.id}/done`, { method: "POST" })
+              .finally(refreshReminders));
+          buttons.append(snooze, done);
+
+          card.append(label, text, buttons);
+          box.append(card);
+
+          // The server already said it (Heart); otherwise read it here, once.
+          if (!reminder.spoken && !remindersRead.has(reminder.id)) {
+            speakSentence((reminder.missed ? "While I was away, you had a reminder: " : "Reminder: ") + reminder.text);
+          }
+          markReminderRead(reminder.id);
+        });
+      }
+
+      function renderReminderList(upcoming) {
+        const list = $("reminder-list");
+        list.replaceChildren();
+
+        if (!upcoming.length) {
+          const empty = document.createElement("div");
+          empty.className = "memory-empty";
+          empty.textContent = "No reminders. Try: \"Remind me in 20 minutes to check the oven.\"";
+          list.append(empty);
+          return;
+        }
+
+        upcoming.forEach((reminder) => {
+          const card = document.createElement("div");
+          card.className = "memory-card reminder-row";
+
+          const text = document.createElement("div");
+          text.className = "memory-content";
+          text.textContent = reminder.text;
+
+          const when = document.createElement("div");
+          when.className = "reminder-when";
+          when.textContent = reminder.when + " · " + reminder.wait;
+
+          const cancel = document.createElement("button");
+          cancel.className = "memory-button danger";
+          cancel.textContent = "Cancel";
+          cancel.addEventListener("click", () =>
+            reminderRequest(`/api/reminders/${reminder.id}`, { method: "DELETE" })
+              .finally(refreshReminders));
+
+          card.append(text, when, cancel);
+          list.append(card);
+        });
+      }
+
+      async function refreshReminders() {
+        try {
+          const data = await reminderRequest("/api/reminders");
+          renderReminderAlerts(data.alerts);
+          if (currentView === "AUTOMATION") renderReminderList(data.upcoming);
+
+          const badge = $("reminder-badge");
+          badge.textContent = data.upcoming.length;
+          badge.hidden = !data.upcoming.length;
+        } catch (error) {
+          if (currentView === "AUTOMATION") $("reminder-status").textContent = error.message;
+        }
+      }
+
+      $("reminder-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const status = $("reminder-status");
+        try {
+          const reminder = await reminderRequest("/api/reminders", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: $("reminder-text").value,
+              in_minutes: Number($("reminder-minutes").value),
+            }),
+          });
+          status.textContent = `Set for ${reminder.when} (${reminder.wait}).`;
+          $("reminder-text").value = "";
+        } catch (error) {
+          status.textContent = error.message;
+        }
+        refreshReminders();
+      });
+
+      refreshReminders();
+      // Every 3 seconds, also while her window is hidden, so a reminder
+      // shows up the moment it goes off.
+      setInterval(refreshReminders, 3000);
 
       refreshStatus();
       refreshPendingBadge();

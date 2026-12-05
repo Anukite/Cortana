@@ -20,7 +20,8 @@ j = appmod.core
 # ---------- registry / validation
 reg = j.registry
 expected = {"get_system_stats", "get_current_time", "search_memories", "web_search", "open_url",
-            "list_files", "read_file", "search_files", "write_file"}
+            "list_files", "read_file", "search_files", "write_file",
+            "set_reminder", "list_reminders", "cancel_reminder"}
 check("all tools registered, open_url needs approval",
       {t.name for t in reg.all()} == expected and reg.get("open_url").needs_approval and not reg.get("search_memories").needs_approval)
 decl = {d.name: d for d in reg.gemini_tools()[0].function_declarations}
