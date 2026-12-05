@@ -12,6 +12,7 @@ window only ever shows the local page.
 """
 
 import ctypes
+import json
 import os
 import socket
 import sys
@@ -100,16 +101,114 @@ def allow_microphone_for(window, base_url):
     window.events.loaded += on_loaded
 
 
+WINDOW_SIZE = (1440, 900)
+MIN_SIZE = (900, 600)
+SETTINGS_FILE = STORAGE_DIR / "window.json"
+
+
+def fit_window(work_area, want=WINDOW_SIZE, min_size=MIN_SIZE, share=0.92):
+    """
+    Where the window goes: centered in the screen's usable area (without
+    the taskbar), and never bigger than most of it, so it can't open
+    partly off-screen. work_area is (x, y, width, height).
+    Returns (x, y, width, height, min_size).
+    """
+    left, top, area_width, area_height = work_area
+    width = min(want[0], int(area_width * share))
+    height = min(want[1], int(area_height * share))
+    x = left + (area_width - width) // 2
+    y = top + (area_height - height) // 2
+    return x, y, width, height, (min(min_size[0], width), min(min_size[1], height))
+
+
+def work_area_under_mouse():
+    """The usable area of the screen the mouse is on (where you just
+    clicked her icon), in the same pixels the window uses. None if unknown."""
+    try:
+        from ctypes import wintypes
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+        user32 = ctypes.windll.user32
+        user32.SetProcessDPIAware()  # as the window does, so sizes match
+        user32.MonitorFromPoint.restype = ctypes.c_void_p
+        user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MONITORINFO)]
+
+        mouse = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(mouse))
+        MONITOR_DEFAULTTONEAREST = 2
+        monitor = user32.MonitorFromPoint(mouse, MONITOR_DEFAULTTONEAREST)
+        info = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
+        if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return None
+
+        scale = user32.GetDpiForSystem() / 96 or 1  # window sizes are unscaled
+        work = info.rcWork
+        return (round(work.left / scale), round(work.top / scale),
+                round((work.right - work.left) / scale),
+                round((work.bottom - work.top) / scale))
+    except Exception as error:
+        print(f"Couldn't measure the screen ({error}); using the default size.")
+        return None
+
+
+def load_settings():
+    try:
+        return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_settings(settings):
+    try:
+        STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+        SETTINGS_FILE.write_text(json.dumps(settings), encoding="utf-8")
+    except Exception as error:
+        print(f"Couldn't save window settings: {error}")
+
+
+class WindowControls:
+    """What the page may ask of the window (window.pywebview.api)."""
+
+    def __init__(self, fullscreen=False):
+        self._window = None
+        self._fullscreen = bool(fullscreen)
+
+    def is_fullscreen(self):
+        return self._fullscreen
+
+    def toggle_fullscreen(self):
+        """Borderless fullscreen and back. Remembered for next time."""
+        self._window.toggle_fullscreen()
+        self._fullscreen = not self._fullscreen
+        save_settings({**load_settings(), "fullscreen": self._fullscreen})
+        return self._fullscreen
+
+
 def create_window(base_url, title):
+    settings = load_settings()
+    controls = WindowControls(settings.get("fullscreen", False))
+
+    work_area = work_area_under_mouse() if sys.platform == "win32" else None
+    if work_area:
+        x, y, width, height, min_size = fit_window(work_area)
+        place = dict(x=x, y=y, width=width, height=height, min_size=min_size)
+    else:
+        place = dict(width=WINDOW_SIZE[0], height=WINDOW_SIZE[1], min_size=MIN_SIZE)
+
     window = webview.create_window(
         title,
         base_url + "/?app=desktop",   # the page adds app-only styles
-        width=1440,
-        height=900,
-        min_size=(900, 600),
+        js_api=controls,
+        fullscreen=controls.is_fullscreen(),
         background_color="#050b13",
         text_select=True,
+        **place,
     )
+    controls._window = window
     allow_microphone_for(window, base_url)
     return window
 

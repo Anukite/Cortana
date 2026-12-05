@@ -474,6 +474,10 @@
         border-color: var(--cyan);
       }
 
+      .fullscreen-toggle {
+        margin-left: 6px;
+      }
+
       .chat-list {
         max-height: 34vh;
         overflow-y: auto;
@@ -806,6 +810,10 @@
             <span class="pulse"></span>
             <span id="connection-label">SYSTEM ONLINE</span>
             <time id="clock">--:--:--</time>
+            {% if desktop_app %}
+            <button type="button" id="fullscreen-toggle" class="new-chat-button fullscreen-toggle"
+                    title="Fullscreen (F11)" hidden>⛶ Fullscreen</button>
+            {% endif %}
           </div>
         </header>
 
@@ -1311,6 +1319,36 @@
           toggleChatExpansion();
         }
       });
+
+      /* DESKTOP APP: borderless fullscreen and back (button or F11) */
+      const fullscreenButton = $("fullscreen-toggle");
+
+      function showFullscreen(on) {
+        fullscreenButton.textContent = on ? "⛶ Exit fullscreen" : "⛶ Fullscreen";
+        fullscreenButton.hidden = false;
+      }
+
+      async function toggleFullscreen() {
+        const api = window.pywebview && window.pywebview.api;
+        if (!api || !api.toggle_fullscreen) return;
+        showFullscreen(await api.toggle_fullscreen());
+      }
+
+      if (fullscreenButton) {
+        const ready = () => window.pywebview.api.is_fullscreen().then(showFullscreen);
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.is_fullscreen) {
+          ready();
+        } else {
+          window.addEventListener("pywebviewready", ready, { once: true });
+        }
+
+        fullscreenButton.addEventListener("click", toggleFullscreen);
+        document.addEventListener("keydown", (event) => {
+          if (event.key !== "F11") return;
+          event.preventDefault();
+          toggleFullscreen();
+        });
+      }
 
       /* SYSTEM MONITOR */
       function setMetric(id, value) {

@@ -34,6 +34,9 @@ again if you move the project folder. It starts the
 local server itself and stops it when you close the window; if
 `run_windows.bat` is already running, it just connects to it.
 
+- She opens centered on the screen your mouse is on, sized to fit it.
+- **Fullscreen:** press **F11** or click **⛶ Fullscreen** (top right) for
+  borderless fullscreen, and again to go back. She remembers it next time.
 - It uses Edge's built-in engine (WebView2, part of Windows 11).
 - The microphone is allowed for the local page only, without a prompt.
 - Voice input works as in Edge (your speech goes to Microsoft's service).
