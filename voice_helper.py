@@ -12,6 +12,12 @@ Talks with the app over its own stdin/stdout, nothing else:
        D  done with this request        E  error message (UTF-8)
 
 Each sentence is sent as soon as it's made, so she starts talking fast.
+
+Before saying it is ready, it makes one short sentence in Heart's voice
+and throws the audio away (warm_up): the model's first use is slower than
+the rest, and that happens here, in the background, instead of in her
+first spoken reply. If that fails, it sends E instead of R and stops, so
+it never looks ready when it can't speak.
 """
 
 import json
@@ -21,6 +27,10 @@ import sys
 
 SAMPLE_RATE = 24000
 SPEED = 1.0
+
+# The private sentence made before reporting ready (never sent anywhere).
+WARM_UP_TEXT = "Hello."
+WARM_UP_VOICE = "af_heart"
 
 # A sentence ends at . ! ? … followed by a space, or at a line break.
 _SENTENCE_END = re.compile(r"(?<=[.!?…])[\"')\]]*\s+|\n+")
@@ -69,6 +79,25 @@ def send(out, kind, data=b""):
     out.flush()
 
 
+def language(voice):
+    return "en-gb" if voice.startswith("b") else "en-us"
+
+
+def warm_up(kokoro):
+    """
+    Makes one short sentence in Heart's voice, with the same settings as
+    her speech, and drops the audio: the model's slow first use happens
+    now instead of in her first reply. Raises if it can't speak.
+    """
+    audio, rate = kokoro.create(WARM_UP_TEXT, voice=WARM_UP_VOICE, speed=SPEED,
+                                lang=language(WARM_UP_VOICE))
+    if rate != SAMPLE_RATE:
+        raise ValueError(f"unexpected sample rate {rate}")
+    if not len(audio):
+        raise ValueError("the warm-up sentence gave no audio")
+    # The audio is not kept or sent: it goes out of scope here.
+
+
 def main():
     model_path, voices_path = sys.argv[1], sys.argv[2]
 
@@ -80,6 +109,15 @@ def main():
 
     kokoro = Kokoro(model_path, voices_path)
     known = set(kokoro.get_voices())
+    try:
+        warm_up(kokoro)
+    except Exception as error:
+        # Not ready: say why (the app reports it and doesn't use the voice)
+        # and stop, instead of sending R.
+        message = f"warm-up failed: {type(error).__name__}: {error}"
+        print(message, file=sys.stderr)
+        send(out, b"E", message.encode("utf-8", "replace"))
+        sys.exit(1)
     send(out, b"R")
 
     for line in sys.stdin:
@@ -89,7 +127,7 @@ def main():
             voice = str(request.get("voice") or "")
             if voice not in known:
                 raise ValueError(f"unknown voice {voice!r}")
-            lang = "en-gb" if voice.startswith("b") else "en-us"
+            lang = language(voice)
             for sentence, pause in speech_parts(text):
                 audio, rate = kokoro.create(sentence, voice=voice, speed=SPEED, lang=lang)
                 if rate != SAMPLE_RATE:
