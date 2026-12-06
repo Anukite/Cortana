@@ -123,10 +123,12 @@ def status():
 # CHAT
 # -------------------------
 
-def log_turn(message, result):
-    """Add one chat turn to the activity log; returns the recent entries."""
+def log_turn(message, result, source="USER"):
+    """Add one chat turn to the activity log; returns the recent entries.
+    source: who started it (the user, or "TASK" for a task that went on
+    by itself after an approval)."""
 
-    activity.add("USER", message[:120])
+    activity.add(source, message[:120])
 
     for action in result.get("actions", []):
         activity.add(
@@ -251,13 +253,22 @@ def chat_stream():
     if error:
         return error
 
+    return ndjson_stream(
+        core.respond_stream(message, conversation_id, attachments),
+        conversation_id, message
+    )
+
+
+def ndjson_stream(source, conversation_id, log_message, log_source="USER"):
+    """A reply's events, one JSON object per line, sent as they happen."""
+
     def events():
 
         try:
-            for event in core.respond_stream(message, conversation_id, attachments):
+            for event in source:
 
                 if event["type"] == "done":
-                    event["activity"] = log_turn(message, event)
+                    event["activity"] = log_turn(log_message, event, log_source)
 
                 yield json.dumps(event, ensure_ascii=False, default=str) + "\n"
 
@@ -282,6 +293,62 @@ def chat_stream():
             "X-Accel-Buffering": "no"
         }
     )
+
+
+@app.post("/api/tasks/<int:task_id>/continue")
+def continue_task(task_id):
+    """
+    Internal: the page asks for this right after an approval that let a
+    task in the open chat go on by itself (the approval's answer said
+    "continue_task"). Streams like /api/chat/stream. The server decides:
+    the task must belong to that chat and be allowed to continue by itself
+    (checked again, and claimed, when the stream starts).
+    """
+
+    data = request.get_json(silent=True) or {}
+    conversation_id = data.get("conversation_id")
+
+    if (
+        not isinstance(conversation_id, int)
+        or isinstance(conversation_id, bool)
+        or not core.memory.get_conversation(conversation_id)
+    ):
+        return jsonify({"error": "Chat not found."}), 404
+
+    if not core.tasks.continuable(task_id, conversation_id):
+        return jsonify({"error": "This task can't continue by itself."}), 409
+
+    return ndjson_stream(
+        core.continue_stream(task_id, conversation_id),
+        conversation_id, f"Task #{task_id} continued after approval", "TASK"
+    )
+
+
+@app.post("/api/tasks/<int:task_id>/ready-note")
+def note_task_still_ready(task_id):
+    """
+    Internal: an approval let this task go on by itself, but the page
+    didn't start it (approved in the Actions view, another chat open, or
+    the chat busy). Saves the "can be continued, say 'continue'" note in
+    the task's chat, once. Starts nothing.
+    """
+
+    data = request.get_json(silent=True) or {}
+    conversation_id = data.get("conversation_id")
+
+    if (
+        not isinstance(conversation_id, int)
+        or isinstance(conversation_id, bool)
+        or not core.memory.get_conversation(conversation_id)
+    ):
+        return jsonify({"error": "Chat not found."}), 404
+
+    noted = core.tasks.note_still_ready(task_id, conversation_id)
+    return jsonify({
+        "noted": noted,
+        # still waiting to be picked up (not continued meanwhile elsewhere)
+        "ready": core.tasks.continuable(task_id, conversation_id),
+    })
 
 
 # -------------------------
@@ -921,7 +988,13 @@ def approve_action(action_id):
         f"#{action_id} approved · {action['status'].upper()}"
     )
 
-    return jsonify({"action": action})
+    answer = {"action": action}
+    # The page showing that chat may let the task go on by itself.
+    task_id = core.continuable_after(action)
+    if task_id is not None:
+        answer["continue_task"] = task_id
+
+    return jsonify(answer)
 
 
 @app.post("/api/actions/<int:action_id>/reject")

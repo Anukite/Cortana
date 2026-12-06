@@ -33,6 +33,15 @@ when that answer ends. Nothing runs because a task is continued: the
 model is shown the action log and every new call passes the usual
 checks (approval, repeat check). The "remaining" list is never used to
 decide what to do.
+
+Automatic continuation (after the user approved the task's last waiting
+action, see claim_continuation): a "ready" task may go on by itself, but
+only with the model rounds its answers have left (round_budget). Each
+answer reserves its rounds when it starts (the budget is set to 0) and
+gives back the ones it didn't use when it ends (finish_turn). So all the
+answers that follow one user message share MAX_TOOL_ROUNDS between them,
+a crash leaves 0 (never more than what was really left), and only a
+message from the user grants a fresh set of rounds.
 """
 
 import json
@@ -57,6 +66,26 @@ RESUMABLE = ("interrupted", "ready", "waiting_approval")
 
 # Why an answer stopped early (stop_reason).
 STOP_REASONS = ("round_limit", "error", "timeout", "quota", "empty_reply", "stopped")
+
+# Actions that keep a task waiting: asked for, or approved and still running.
+UNSETTLED = "status IN ('pending', 'running')"
+
+# A task may continue by itself (claim_continuation) only if it is "ready",
+# has rounds left, nothing in it is still waiting or running, nothing was
+# turned down or ran out of time, no outcome is uncertain, and the user
+# approved at least one of its actions. Anything else needs the user to say
+# "continue". (round_budget is NULL in tasks from before it existed: no
+# automatic continuation for those.)
+ELIGIBLE = """
+    tasks.status = 'ready'
+    AND COALESCE(tasks.round_budget, 0) > 0
+    AND NOT EXISTS (
+        SELECT 1 FROM tool_actions a WHERE a.task_id = tasks.id
+        AND a.status IN ('pending', 'running', 'unknown', 'rejected', 'expired'))
+    AND EXISTS (
+        SELECT 1 FROM tool_actions a WHERE a.task_id = tasks.id
+        AND a.started_at IS NOT NULL)
+"""
 
 # "active" this long without a change: the message's answer is no longer
 # running (Cortana was closed or crashed), so the task was interrupted.
@@ -85,8 +114,9 @@ class TaskStore:
         # are looked at. Its table must exist: create it first.
         self.actions = actions
         # Set by the assistant core: note_ready(db, task), called inside
-        # the transaction that moves a task that broke off to "ready", so
-        # the "can be continued" note is saved with that change, once.
+        # the transaction that moves a task to "ready" when it can't go on
+        # by itself, so the "can be continued" note is saved with that
+        # change, once.
         self.note_ready = None
         self.initialize_database()
 
@@ -95,7 +125,8 @@ class TaskStore:
         return memory_module.open_database(memory_module.DB_PATH)
 
     def initialize_database(self):
-        """Additive only: a new table, nothing existing is changed."""
+        """Additive only: a new table and new columns, nothing existing is
+        changed."""
 
         with self.connect() as db:
             db.execute("""
@@ -114,6 +145,11 @@ class TaskStore:
                 CREATE INDEX IF NOT EXISTS idx_tasks_conversation
                 ON tasks (conversation_id, status)
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
+            # Model rounds the task's answers have left (see the module
+            # notes). NULL in older rows: read as 0.
+            if "round_budget" not in columns:
+                db.execute("ALTER TABLE tasks ADD COLUMN round_budget INTEGER")
 
     # ---- changes ----------------------------------------------------------
 
@@ -122,17 +158,20 @@ class TaskStore:
         with self.connect() as db:
             cursor = db.execute(
                 """
-                INSERT INTO tasks (conversation_id, objective, status, created_at, updated_at)
-                VALUES (?, ?, 'active', ?, ?)
+                INSERT INTO tasks (conversation_id, objective, status, round_budget,
+                                   created_at, updated_at)
+                VALUES (?, ?, 'active', 0, ?, ?)
                 """,
                 (conversation_id, str(objective)[:MAX_OBJECTIVE_CHARS], now, now)
             )
             return cursor.lastrowid
 
-    def _move(self, db, task_id, new_status, stop_reason=None, keep_reason=False):
-        """Change the state, only along TRANSITIONS, atomically. Returns
-        True if it changed, False if the task wasn't in a state that may
-        change to new_status (e.g. it already moved on)."""
+    def _move(self, db, task_id, new_status, stop_reason=None, keep_reason=False,
+              round_budget=None):
+        """Change the state, only along TRANSITIONS, atomically (with the
+        round budget, if given). Returns True if it changed, False if the
+        task wasn't in a state that may change to new_status (e.g. it
+        already moved on)."""
 
         if new_status not in STATES:
             raise TaskError(f"Unknown task state: {new_status}")
@@ -147,22 +186,31 @@ class TaskStore:
         params = [new_status, _now().isoformat()]
         if not keep_reason:
             params.append(stop_reason)
+        budget_sql = ""
+        if round_budget is not None:
+            budget_sql = ", round_budget = ?"
+            params.append(max(0, int(round_budget)))
         cursor = db.execute(
             f"""
-            UPDATE tasks SET status = ?, updated_at = ?{reason_sql}
+            UPDATE tasks SET status = ?, updated_at = ?{reason_sql}{budget_sql}
             WHERE id = ? AND status IN ({marks})
             """,
             (*params, task_id, *allowed_from)
         )
         return cursor.rowcount == 1
 
-    def finish_turn(self, task_id, stop_reason=None):
+    def finish_turn(self, task_id, stop_reason=None, rounds_used=None, granted=None):
         """
         The message's answer is over. Its state follows from its actions,
-        not from what the model said: anything still pending makes it
-        "waiting_approval"; otherwise a stop_reason makes it "interrupted",
-        and a normal end makes it "done". The stop_reason is kept either
-        way. Only an "active" task can finish.
+        not from what the model said: anything still pending (or approved
+        and still running) makes it "waiting_approval"; otherwise a
+        stop_reason makes it "interrupted", and a normal end makes it
+        "done". The stop_reason is kept either way. Only an "active" task
+        can finish.
+
+        granted: the rounds this answer was given; rounds_used: how many
+        it started. What's left is saved, in the same change, as the
+        task's round budget (0 if either is unknown).
         """
 
         if task_id is None:
@@ -170,25 +218,31 @@ class TaskStore:
         if stop_reason is not None and stop_reason not in STOP_REASONS:
             raise TaskError(f"Unknown stop reason: {stop_reason}")
 
+        left = 0
+        if granted is not None and rounds_used is not None:
+            left = max(0, int(granted) - int(rounds_used))
+
         with self.connect() as db:
-            waiting = self._count(db, task_id, "status = 'pending'")
+            waiting = self._count(db, task_id, UNSETTLED)
             if waiting:
                 new_status = "waiting_approval"
             elif stop_reason:
                 new_status = "interrupted"
             else:
                 new_status = "done"
-            self._move(db, task_id, new_status, stop_reason)
+            self._move(db, task_id, new_status, stop_reason, round_budget=left)
 
         return self.get(task_id)
 
     def refresh(self, task_id):
         """
         After an approval was answered (approved, rejected or expired):
-        a task waiting for approvals moves on once none is left pending:
-        to "ready" (it can be continued) if at least one was approved or
-        its answer broke off before it finished (a stop_reason), else to
-        "abandoned" (it ended normally and the user turned everything down).
+        a task waiting for approvals moves on once none is left pending
+        or running: to "ready" (it can be continued) if at least one was
+        approved or its answer broke off before it finished (a
+        stop_reason), else to "abandoned" (it ended normally and the user
+        turned everything down). A task that becomes "ready" but can't go
+        on by itself gets the "can be continued" note, in the same change.
         """
 
         if task_id is None:
@@ -197,11 +251,11 @@ class TaskStore:
         with self.connect() as db:
             row = db.execute("SELECT status, stop_reason FROM tasks WHERE id = ?", (task_id,)).fetchone()
             if row is not None and row["status"] == "waiting_approval":
-                if not self._count(db, task_id, "status = 'pending'"):
+                if not self._count(db, task_id, UNSETTLED):
                     approved = self._count(db, task_id, "started_at IS NOT NULL")
                     can_go_on = approved or row["stop_reason"] is not None
                     moved = self._move(db, task_id, "ready" if can_go_on else "abandoned", keep_reason=True)
-                    if moved and can_go_on and row["stop_reason"] is not None and self.note_ready:
+                    if moved and can_go_on and self.note_ready and not self._eligible(db, task_id):
                         task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
                         self.note_ready(db, dict(task))
 
@@ -232,10 +286,105 @@ class TaskStore:
 
     def resume(self, task_id):
         """Continue an unfinished task (the user asked): back to "active".
-        False if it isn't unfinished any more (e.g. already continued)."""
+        False if it isn't unfinished any more (e.g. already continued).
+        The user's message grants its own fresh rounds, so any budget left
+        is reserved (set to 0) in the same change."""
 
         with self.connect() as db:
-            return self._move(db, task_id, "active", keep_reason=True)
+            return self._move(db, task_id, "active", keep_reason=True, round_budget=0)
+
+    def claim_continuation(self, task_id, conversation_id):
+        """
+        Let a "ready" task go on by itself, after the user approved its
+        last waiting action. Checks every condition (ELIGIBLE, and that it
+        belongs to this chat) and moves it to "active" in one write
+        transaction (BEGIN IMMEDIATE takes the write lock before reading),
+        so nothing can change in between and only one caller can win: a
+        second automatic continuation or the user's "continue" finds it
+        "active". The rounds left are reserved (budget set to 0) and
+        returned: the continuation may use only those. None if the task
+        can't continue by itself.
+        """
+
+        db = self.connect()
+        db.isolation_level = None  # BEGIN / COMMIT written out below
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    f"SELECT round_budget FROM tasks WHERE id = ? AND conversation_id IS ? AND {ELIGIBLE}",
+                    (task_id, conversation_id)
+                ).fetchone()
+                if row is None:
+                    db.execute("ROLLBACK")
+                    return None
+                moved = db.execute(
+                    """
+                    UPDATE tasks SET status = 'active', round_budget = 0, updated_at = ?
+                    WHERE id = ? AND status = 'ready'
+                    """,
+                    (_now().isoformat(), task_id)
+                ).rowcount
+                if moved != 1:  # can't happen under the lock; never claim twice
+                    db.execute("ROLLBACK")
+                    return None
+                db.execute("COMMIT")
+                return int(row["round_budget"])
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        finally:
+            db.close()
+
+    def note_still_ready(self, task_id, conversation_id):
+        """
+        The page got an approval that let this task go on by itself, but
+        didn't start it (approved in the Actions view, another chat was
+        open, or the chat was busy). Save the "can be continued" note in
+        its chat, once, if the task is still waiting to go on by itself.
+        Nothing is started and nothing about the task changes. True if a
+        note was saved.
+        """
+
+        if self.note_ready is None:
+            return False
+        db = self.connect()
+        db.isolation_level = None  # BEGIN / COMMIT written out below
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    f"SELECT * FROM tasks WHERE id = ? AND conversation_id IS ? AND {ELIGIBLE}",
+                    (task_id, conversation_id)
+                ).fetchone()
+                noted = row is not None and bool(self.note_ready(db, dict(row), once=True))
+                db.execute("COMMIT")
+                return noted
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        finally:
+            db.close()
+
+    def continuable(self, task_id, conversation_id):
+        """Whether claim_continuation would succeed right now (a read only,
+        e.g. for the approval's answer to suggest continuing; the claim
+        checks again)."""
+
+        if task_id is None:
+            return False
+        with self.connect() as db:
+            return self._eligible(db, task_id, conversation_id, check_chat=True)
+
+    @staticmethod
+    def _eligible(db, task_id, conversation_id=None, check_chat=False):
+        chat_sql = " AND conversation_id IS ?" if check_chat else ""
+        params = (task_id, conversation_id) if check_chat else (task_id,)
+        return db.execute(
+            f"SELECT 1 FROM tasks WHERE id = ?{chat_sql} AND {ELIGIBLE}", params
+        ).fetchone() is not None
 
     def recover_after_restart(self):
         """At start-up no answer is running, so a task still "active" was
@@ -244,7 +393,7 @@ class TaskStore:
 
         with self.connect() as db:
             for row in db.execute("SELECT id FROM tasks WHERE status = 'active'").fetchall():
-                waiting = self._count(db, row["id"], "status = 'pending'")
+                waiting = self._count(db, row["id"], UNSETTLED)
                 self._move(db, row["id"], "waiting_approval" if waiting else "interrupted", "stopped")
 
     def expire_old(self):
@@ -269,7 +418,7 @@ class TaskStore:
             for row in db.execute(
                 "SELECT id FROM tasks WHERE status = 'active' AND updated_at < ?", (stale,)
             ).fetchall():
-                waiting = self._count(db, row["id"], "status = 'pending'")
+                waiting = self._count(db, row["id"], UNSETTLED)
                 self._move(db, row["id"], "waiting_approval" if waiting else "interrupted", "stopped")
             for row in db.execute(
                 """
@@ -333,6 +482,7 @@ class TaskStore:
                 "status": action["status"],
                 "result": None if result is None else result[:RESULT_DIGEST_CHARS],
                 "sources": json.loads(action["sources"]) if action.get("sources") else [],
+                "approved": action.get("started_at") is not None,
             })
 
         def by(*statuses):

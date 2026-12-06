@@ -95,6 +95,10 @@ def fake_generate(model, contents, config):
         first = last.text.split("[Attached files: ")[1].split(", ")[0].split(". Open")[0]
         return call("read_file", {"path": first})
 
+    # A task going on by itself after its approval (the system's record).
+    if message.startswith(core_module.TASK_RECORD_OPENING.lower()):
+        return text("All done: the approved step is finished, so your request is complete.")
+
     if "python" in message:
         return call("web_search", {"query": "latest Python version"})
     if "open" in message:

@@ -2987,39 +2987,16 @@
       // Browsers load their voice list a moment after the page.
       if (synth) synth.addEventListener("voiceschanged", renderVoiceOptions);
 
-      /* CHAT REQUEST */
-      $("chat-form").addEventListener("submit", async (event) => {
-        event.preventDefault();
-
-        // Was this message spoken? Read once, so it never carries over
-        // to a later typed message.
-        const byVoice = sentByVoice;
-        sentByVoice = false;
-
+      /* A REPLY AS IT IS WRITTEN (shared by a message and by a task that
+         goes on by itself after an approval): locks the composer and the
+         chat list, shows the typing indicator, status lines, the reply,
+         sources and approval cards, then unlocks.
+         message: the user's words to show (null when a task goes on by
+         itself: the user wrote nothing). */
+      async function streamReply({ url, body, message = null, fileNames = [] }) {
+        const continuing = message === null;
         const sendButton = $("send-button");
         const messageInput = $("message");
-
-        if (sendButton.disabled) return;
-
-        if (pendingFiles.some((f) => f.status === "uploading")) {
-          alert("Please wait until the files finish attaching.");
-          return;
-        }
-
-        const message = messageInput.value.trim();
-        const sentFiles = pendingFiles.filter((f) => f.status === "ready");
-
-        if (!message && !sentFiles.length) return;
-
-        // Failed uploads are dropped; sent ones leave the composer.
-        pendingFiles = [];
-        renderPendingFiles();
-
-        // A new message interrupts whatever she was still saying. Her
-        // reply is spoken if this message was spoken, or if "Read
-        // replies" is on.
-        stopSpeaking();
-        speakThisTurn = speakReplies || byVoice;
 
         // LOCK THE COMPOSER (and the chat list, so the reply can't
         // land in a different chat)
@@ -3029,10 +3006,15 @@
         messageInput.disabled = true;
         messageInput.placeholder = ASSISTANT_NAME + " is processing...";
 
-        const userBox = addMessage("user", message);
-        addFileChips(userBox, sentFiles.map((f) => f.name));
-        messageInput.value = "";
+        if (!continuing) {
+          const userBox = addMessage("user", message);
+          addFileChips(userBox, fileNames);
+          messageInput.value = "";
+        }
         $("attach-button").disabled = true;
+
+        // The server said no (409/404) or another request won: nothing shown.
+        let refused = false;
 
         const coreStage = document.querySelector(".core-stage");
         const chatPanel = document.querySelector(".chat-panel");
@@ -3109,15 +3091,18 @@
         }
 
         try {
-          const r = await fetch("/api/chat/stream", {
+          const r = await fetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              message,
-              conversation_id: currentChat,
-              attachments: sentFiles.map((f) => f.path),
-            }),
+            body: JSON.stringify(body),
           });
+
+          if (continuing && (r.status === 404 || r.status === 409)) {
+            // The server decided this task doesn't go on by itself (any
+            // more): nothing to show, and never tried again.
+            refused = true;
+            return;
+          }
 
           if (r.status === 404) {
             // The chat was deleted (maybe in another tab): start fresh.
@@ -3173,6 +3158,12 @@
           }
 
           typingIndicator.remove();
+
+          if (continuing && d.continued === false) {
+            // Another tab or a "continue" got there first.
+            refused = true;
+            return;
+          }
 
           if (!replyBox) {
             replyBox = addMessage(
@@ -3249,12 +3240,61 @@
           }
 
           refreshStatus();
+
+          // UNLOCK (here, so it also happens when nothing was shown)
+          setChatBusy(false);
+          $("attach-button").disabled = false;
+          sendButton.disabled = false;
+          messageInput.disabled = false;
+          messageInput.placeholder = "Enter a command or ask a question...";
         }
-        setChatBusy(false);
-        $("attach-button").disabled = false;
-        sendButton.disabled = false;
-        messageInput.disabled = false;
-        messageInput.placeholder = "Enter a command or ask a question...";
+      }
+
+      /* CHAT REQUEST */
+      $("chat-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        // Was this message spoken? Read once, so it never carries over
+        // to a later typed message.
+        const byVoice = sentByVoice;
+        sentByVoice = false;
+
+        const sendButton = $("send-button");
+        const messageInput = $("message");
+
+        if (sendButton.disabled) return;
+
+        if (pendingFiles.some((f) => f.status === "uploading")) {
+          alert("Please wait until the files finish attaching.");
+          return;
+        }
+
+        const message = messageInput.value.trim();
+        const sentFiles = pendingFiles.filter((f) => f.status === "ready");
+
+        if (!message && !sentFiles.length) return;
+
+        // Failed uploads are dropped; sent ones leave the composer.
+        pendingFiles = [];
+        renderPendingFiles();
+
+        // A new message interrupts whatever she was still saying. Her
+        // reply is spoken if this message was spoken, or if "Read
+        // replies" is on.
+        stopSpeaking();
+        speakThisTurn = speakReplies || byVoice;
+
+        await streamReply({
+          url: "/api/chat/stream",
+          body: {
+            message,
+            conversation_id: currentChat,
+            attachments: sentFiles.map((f) => f.path),
+          },
+          message,
+          fileNames: sentFiles.map((f) => f.name),
+        });
+
         messageInput.focus();
       });
 
@@ -4182,6 +4222,29 @@
         return card;
       }
 
+      async function noteTaskStillReady({ task, chat }, actionId) {
+        try {
+          const response = await fetch("/api/tasks/" + task + "/ready-note", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ conversation_id: chat }),
+          });
+          const answer = await response.json();
+          if (!response.ok || !answer.ready) return;
+        } catch (error) {
+          return;
+        }
+        document
+          .querySelectorAll('.action-card[data-action-id="' + actionId + '"] .action-status')
+          .forEach((status) => {
+            if (status.dataset.readyHint) return;
+            status.dataset.readyHint = "1";
+            status.textContent +=
+              " · Task #" + task + " is ready: say 'continue' in its chat to pick it up.";
+          });
+        if (currentChat === chat) syncChatOutcomes();
+      }
+
       async function resolveAction(card, id, decision) {
         card
           .querySelectorAll(".action-buttons button")
@@ -4189,6 +4252,12 @@
 
         card.querySelector(".action-status").textContent =
           decision === "approve" ? "Running..." : "Rejecting...";
+
+        // Which chat was open when the card was clicked (a card in the
+        // chat itself, not in the Actions view).
+        const chatAtClick = $("conversation").contains(card) ? currentChat : null;
+        let continueTask = null;
+        let readyTask = null; // { task, chat } the approval let go on by itself
 
         try {
           const response = await fetch("/api/actions/" + id + "/" + decision, {
@@ -4204,6 +4273,20 @@
           document
             .querySelectorAll('.action-card[data-action-id="' + id + '"]')
             .forEach((copy) => markCardResolved(copy, data.action));
+
+          // The approval let its task go on by itself: only from a card in
+          // that task's chat, still open and not busy. The server checks
+          // again; anywhere else, the user says "continue" when ready.
+          if (data.continue_task != null) {
+            readyTask = { task: data.continue_task, chat: data.action.conversation_id };
+          }
+          if (
+            data.continue_task != null &&
+            chatAtClick != null &&
+            data.action.conversation_id === chatAtClick
+          ) {
+            continueTask = data.continue_task;
+          }
         } catch (error) {
           card.querySelector(".action-status").textContent = error.message;
 
@@ -4211,8 +4294,28 @@
           loadActions();
         }
 
-        // The note the server saved for this outcome, in the open chat.
-        syncChatOutcomes();
+        // The note the server saved for this outcome, in the open chat
+        // (shown before the task goes on).
+        await syncChatOutcomes();
+
+        if (
+          continueTask != null &&
+          currentChat === chatAtClick &&
+          !chatBusy &&
+          $("conversation").contains(card)
+        ) {
+          speakThisTurn = speakReplies;
+          // Once only: if it can't start or breaks off, it is not retried.
+          streamReply({
+            url: "/api/tasks/" + continueTask + "/continue",
+            body: { conversation_id: chatAtClick },
+          });
+        } else if (readyTask) {
+          // Not started here (Actions view, another chat open, or busy):
+          // the task waits. The server notes it in the task's chat (once),
+          // and the card says how to pick it up.
+          noteTaskStillReady(readyTask, id);
+        }
 
         // Keep the Actions page's count and log current, without
         // replacing the card that now shows the outcome.

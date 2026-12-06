@@ -218,14 +218,24 @@ chat = new_chat()
 done = ask("Write a note.", chat, [writes("n2"), [text("Approve it.")]])
 (n2,) = pending_ids(done)
 j.approve_action(n2)
-check("a task that ended normally and was approved: 'ready', but no 'continue' note (it didn't break off)",
+check("a task that ended normally and was approved: 'ready', but no 'continue' note (it goes on by itself)",
       j.tasks.get(done["actions"][0]["task_id"])["status"] == "ready" and not any(n.startswith("[Task #") for n in notes(chat)))
 
 chat = new_chat()
 done = ask("Write a note and more.", chat, [writes("n3"), *FAILS])
 (n3,) = pending_ids(done)
 j.approve_action(n3)
-check("approving the last approval of a task that broke off also says it can be continued, once",
+check("approving the last approval of a task that broke off with rounds left: 'ready', no note (it goes on by itself)",
+      not any(n.startswith("[Task #") for n in notes(chat)) and j.tasks.get(done["actions"][0]["task_id"])["status"] == "ready"
+      and j.tasks.continuable(done["actions"][0]["task_id"], chat))
+
+chat = new_chat()
+done = ask("Write a note and more.", chat, [writes("n4"), *FAILS])
+(n4,) = pending_ids(done)
+with j.tasks.connect() as db:  # as if its rounds were used up
+    db.execute("UPDATE tasks SET round_budget = 0 WHERE id = ?", (done["actions"][0]["task_id"],))
+j.approve_action(n4)
+check("approving the last approval of a task that can't go on by itself says it can be continued, once",
       len([n for n in notes(chat) if n.startswith("[Task #")]) == 1 and j.tasks.get(done["actions"][0]["task_id"])["status"] == "ready")
 
 # ---- deleted chats ---------------------------------------------------------------------------------------------------------------
@@ -278,7 +288,7 @@ page = (Path(core_module.__file__).parent.parent / "templates" / "index.html").r
 check("the page keeps the ids of notes it shows and skips any it already shows",
       "shownNotes.has(item.id)" in page and "shownNotes.add(item.id)" in page and page.count("shownNotes = new Set()") >= 3)
 check("it shows outcomes after a decision and when the poll finds a card no longer waiting",
-      re.search(r"syncChatOutcomes\(\);\s*\n\s*// Keep the Actions page", page) is not None
+      re.search(r"\(shown before the task goes on\)\.\s*\n\s*await syncChatOutcomes\(\);", page) is not None
       and "if (stale) syncChatOutcomes();" in page)
 check("it only shows what the server saved (it never writes an outcome itself)",
       "/api/conversations/\" + chatId" in page and "fetch(\"/api/actions/\" + id + \"/\" + decision" in page)

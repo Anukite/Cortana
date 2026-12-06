@@ -345,9 +345,9 @@ check("it still waits for approval (approval rules unchanged)",
       done["actions"][0]["status"] == "pending" and ran["approved_breaks"] == 0)
 result = j.approve_action(action_id)
 check("approved, then it broke off: 'unknown'", result["status"] == "unknown" and ran["approved_breaks"] == 1)
-note = saved(chat)[-1]["content"]
+note = [m["content"] for m in saved(chat) if m["content"].startswith(f"[Action #{action_id}")][-1]
 check("the chat note says it's not known whether it happened",
-      note.startswith(f"[Action #{action_id}") and "not known whether it happened" in note)
+      "not known whether it happened" in note)
 try:
     j.approve_action(action_id)
     again = False

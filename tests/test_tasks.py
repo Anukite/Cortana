@@ -124,7 +124,8 @@ check("intermediate results come from the action log (no copy in the task)",
 with j.tasks.connect() as db:
     columns = {r["name"] for r in db.execute("PRAGMA table_info(tasks)").fetchall()}
 check("the tasks table holds only what nothing else records",
-      columns == {"id", "conversation_id", "objective", "status", "stop_reason", "remaining", "created_at", "updated_at"})
+      columns == {"id", "conversation_id", "objective", "status", "stop_reason", "remaining", "created_at", "updated_at",
+                  "round_budget"})
 check("tasks are kept apart from chat messages",
       [m["role"] for m in j.memory.recent(limit=10, conversation_id=chat)] == ["user", "assistant"]
       and all("objective" not in m["content"] for m in j.memory.recent(limit=10, conversation_id=chat)))

@@ -824,6 +824,22 @@ def task_record(task, external_tools):
     return "\n".join(lines)
 
 
+APPROVED_LIST_MAX = 10
+
+
+def approved_continuation_note(task):
+    """The one line added to the task record when a task goes on by itself
+    after the user approved its last waiting action: which approvals the
+    user gave, and that the user said nothing new."""
+
+    approved = [s for s in task["steps"] if s.get("approved")][-APPROVED_LIST_MAX:]
+    listed = ", ".join(f"#{s['action_id']} ({defuse(s['summary'])})" for s in approved)
+    return (
+        f"The user approved action(s) {listed}. There is no new instruction from the "
+        "user: continue only the original request above."
+    )
+
+
 def unfinished_label(task):
     objective = task["objective"]
     if len(objective) > 60:
@@ -1588,6 +1604,16 @@ class AssistantCore:
 
         return self.actions.get(action_id)
 
+    def continuable_after(self, action):
+        """The task the page may ask to continue by itself after this
+        approval, or None. Only a hint: continue_stream checks again."""
+
+        task_id = action.get("task_id")
+        chat = action.get("conversation_id")
+        if task_id is None or chat is None or not self.tasks.continuable(task_id, chat):
+            return None
+        return task_id
+
     def reject_action(self, action_id):
 
         # The chat note is saved together with the rejection (_note_outcome).
@@ -1621,12 +1647,39 @@ class AssistantCore:
         for task_id in sorted({a["task_id"] for a in actions if a.get("task_id")}):
             self.tasks.refresh(task_id)
 
-    def _note_task_ready(self, db, task):
-        """Inside the transaction that moves a task that broke off to
-        "ready": say once, in its own chat, that it can be continued."""
+    def _note_task_ready(self, db, task, once=False):
+        """Inside the transaction that moves a task to "ready" when it
+        can't go on by itself: say once, in its own chat, that it can be
+        continued. once: also when the page didn't start a task that could
+        have gone on by itself (TaskStore.note_still_ready); skipped if the
+        chat already says so since the task's latest action note. True if
+        the note was saved."""
 
-        if self._chat_exists(db, task.get("conversation_id")):
-            self.memory.add("assistant", task_ready_note(task), task["conversation_id"], db=db)
+        chat = task.get("conversation_id")
+        if not self._chat_exists(db, chat):
+            return False
+        if once:
+            prefix = f"[Task #{task['id']} "
+            last_task_note = db.execute(
+                """
+                SELECT MAX(id) FROM messages
+                WHERE conversation_id = ? AND role = 'assistant' AND substr(content, 1, ?) = ?
+                """,
+                (chat, len(prefix), prefix)
+            ).fetchone()[0]
+            last_action_note = db.execute(
+                """
+                SELECT MAX(m.id) FROM messages m
+                JOIN tool_actions a ON a.task_id = ?
+                 AND substr(m.content, 1, length('[Action #' || a.id || ' ')) = '[Action #' || a.id || ' '
+                WHERE m.conversation_id = ? AND m.role = 'assistant'
+                """,
+                (task["id"], chat)
+            ).fetchone()[0]
+            if last_task_note is not None and last_task_note > (last_action_note or 0):
+                return False
+        self.memory.add("assistant", task_ready_note(task), chat, db=db)
+        return True
 
     def _action_conversation(self, action):
         """The chat an action came from, if it still exists."""
@@ -2098,11 +2151,34 @@ class AssistantCore:
         stopped instead of being left "active".
         """
 
-        turn = {"task_id": None, "closed": False}
+        yield from self._run_turn(message, conversation_id, attachments)
+
+    def continue_stream(self, task_id, conversation_id):
+        """
+        Let a task go on by itself after the user approved its last waiting
+        action (asked for by the page showing that chat). Same events as
+        respond_stream. Nothing happens unless TaskStore.claim_continuation
+        allows it, checked and claimed in one step here; then the task gets
+        only the model rounds it has left. No user message is saved, and
+        nothing is learned from it or used to name the chat: the user wrote
+        nothing.
+        """
+
+        yield from self._run_turn(None, conversation_id, None, auto_task=task_id)
+
+    def _run_turn(self, message, conversation_id, attachments, auto_task=None):
+        # rounds: model requests started (a failed one counts too);
+        # granted: how many this answer may start. A user's message gets
+        # MAX_TOOL_ROUNDS; a continuation by itself gets what its task has
+        # left (set when it is claimed).
+        turn = {"task_id": None, "closed": False, "rounds": 0, "granted": MAX_TOOL_ROUNDS}
         try:
-            yield from self._answer(message, conversation_id, attachments, turn)
+            yield from self._answer(message, conversation_id, attachments, turn, auto_task)
         finally:
             if turn["task_id"] is not None and not turn["closed"]:
+                # The page went away mid-answer: what it was doing is not
+                # known, so, like a crash, no rounds are given back (the
+                # task never goes on by itself; the user can continue it).
                 self.tasks.finish_turn(turn["task_id"], "stopped")
 
     def _progress_reply(self, turn, turn_actions, reason):
@@ -2127,14 +2203,25 @@ class AssistantCore:
             return "timeout"
         return "error"
 
-    def _answer(self, message, conversation_id, attachments, turn):
-        """respond_stream's work; turn holds its task id."""
+    def _answer(self, message, conversation_id, attachments, turn, auto_task=None):
+        """respond_stream's work; turn holds its task id and round count.
+        auto_task: continue that task by itself (continue_stream) instead
+        of answering a message."""
+
+        automatic = auto_task is not None
 
         def close_task(stop_reason=None):
-            # The answer is over: record how (before the page hears of it).
+            # The answer is over: record how (before the page hears of it),
+            # and give back the rounds it didn't use.
             if turn["task_id"] is not None:
-                self.tasks.finish_turn(turn["task_id"], stop_reason)
+                self.tasks.finish_turn(turn["task_id"], stop_reason,
+                                       turn["rounds"], turn["granted"])
             turn["closed"] = True
+
+        def save_user_message():
+            # A continuation by itself has no user words: nothing to save.
+            if not automatic:
+                self.memory.add("user", user_text, conversation_id)
 
         turn_actions = []
         unknown_this_turn = []  # ids of actions that may or may not have happened
@@ -2146,8 +2233,9 @@ class AssistantCore:
         spoken = []
         attached_bytes = 0
 
-        # Which chat this message belongs to (the latest one if not given).
-        if conversation_id is None:
+        # Which chat this message belongs to (the latest one if not given;
+        # a continuation by itself is always given its task's chat).
+        if conversation_id is None and not automatic:
             conversation_id = self.memory.latest_conversation_id()
 
         def done(payload, is_status=False):
@@ -2174,7 +2262,7 @@ class AssistantCore:
         # Files the user attached: the model opens them with read_file.
         # The note is stored with the message, so later questions in this
         # chat still know which files were shared.
-        user_text = message + attachment_note(attachments)
+        user_text = "" if automatic else message + attachment_note(attachments)
 
         # "continue": pick up an unfinished task of this chat (only when
         # asked; never another chat's). Nothing runs because of it: the
@@ -2182,7 +2270,27 @@ class AssistantCore:
         # passes the usual approval and repeat checks.
         continuing = None
         task_note = None
-        wanted = None if attachments else continuation_request(message)
+
+        if automatic:
+            # Checked and claimed in one step: if it can't go on by itself
+            # (already continued, something rejected, uncertain or still
+            # waiting, no rounds left, another chat), nothing happens and
+            # nothing is saved.
+            granted = self.tasks.claim_continuation(auto_task, conversation_id)
+            if granted is None:
+                yield done({"reply": "", "configured": True, "continued": False}, True)
+                return
+            turn["task_id"] = auto_task
+            turn["granted"] = granted
+            continuing = self.tasks.get(auto_task)
+            # The only "user" turn: the system's record, never the user's words.
+            recent.append({
+                "role": "user",
+                "content": task_record(continuing, self.external_tools)
+                + "\n" + approved_continuation_note(continuing),
+            })
+
+        wanted = None if (attachments or automatic) else continuation_request(message)
         if wanted is not None:
             choice = self.tasks.choose_to_continue(conversation_id, wanted["task"])
             answer = None
@@ -2222,7 +2330,8 @@ class AssistantCore:
             recent and recent[-1]["role"] == "assistant"
             and "?" in recent[-1]["content"][-300:]
         )
-        recent.append({"role": "user", "content": user_text})
+        if not automatic:
+            recent.append({"role": "user", "content": user_text})
 
         contents = []
 
@@ -2286,10 +2395,12 @@ class AssistantCore:
 
         try:
 
-            for _ in range(MAX_TOOL_ROUNDS):
+            for _ in range(turn["granted"]):
 
                 model_parts = []
                 calls = []
+                # Counted before the request: a round that fails counts too.
+                turn["rounds"] += 1
 
                 for chunk in self.stream_with_recovery(
                     contents, config, "chat response"
@@ -2393,7 +2504,7 @@ class AssistantCore:
                     turn, turn_actions, "I reached the limit of tool steps for one message"
                 )
                 if progress:
-                    self.memory.add("user", user_text, conversation_id)
+                    save_user_message()
                     self.memory.add("assistant", progress, conversation_id,
                                     tool_notes=tool_notes(turn_tools))
                     yield done({"reply": progress, "configured": True}, True)
@@ -2409,7 +2520,7 @@ class AssistantCore:
                 # Tools already ran or are waiting for approval: keep a
                 # record of it, so neither the user nor the model loses
                 # track of what happened (and nothing is done twice).
-                self.memory.add("user", user_text, conversation_id)
+                save_user_message()
                 self.memory.add("assistant", progress, conversation_id,
                                 tool_notes=tool_notes(turn_tools))
                 yield done({"reply": progress, "configured": True}, True)
@@ -2423,7 +2534,7 @@ class AssistantCore:
             close_task("empty_reply")
             progress = self._progress_reply(turn, turn_actions, "Gemini returned an empty answer")
             if progress:
-                self.memory.add("user", user_text, conversation_id)
+                save_user_message()
                 self.memory.add("assistant", progress, conversation_id,
                                 tool_notes=tool_notes(turn_tools))
                 yield done({"reply": progress, "configured": True}, True)
@@ -2431,14 +2542,20 @@ class AssistantCore:
             yield done({"reply": EMPTY_REPLY, "configured": True}, True)
             return
 
-        # Success: store the exchange as a pair.
+        # Success: store the exchange as a pair (only the reply when the
+        # task went on by itself: the user wrote nothing).
         chat = self.memory.get_conversation(conversation_id)
         first_exchange = chat is not None and chat["message_count"] == 0
 
-        self.memory.add("user", user_text, conversation_id)
+        save_user_message()
         self.memory.add("assistant", reply, conversation_id,
                         tool_notes=tool_notes(turn_tools))
         close_task()
+
+        if automatic:
+            # No user words: nothing to remember, no title to write.
+            yield done({"reply": reply, "configured": True})
+            return
 
         remember = might_hold_memory(message, after_question=asked_something)
 
