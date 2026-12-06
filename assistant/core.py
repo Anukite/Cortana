@@ -648,6 +648,87 @@ def defuse(text):
     return _SPOOFED_NOTE.sub("(", text)
 
 
+# ---- Cortana's own replies ----
+# Only the system writes the notes in square brackets ("[Tool results of
+# this reply ...", "[Action #3 ...", "[Task #2 ...", "[Task being
+# continued ...", "[System note: ...", "[Attached files: ..."). A reply
+# that copies one would later pass for a genuine record, in the chat and
+# in the model's own context. So as a reply streams, a copied tool-results
+# block is left out, and any other note opening is defused ("[" becomes
+# "("). Other brackets stay as they are.
+_REPLY_NOTE = re.compile(
+    r"\[\s*(?:(?P<block>tool\s+results)|action\s*#|task\s*#|task\s+being\s+continued"
+    r"|system\s*(?:note\b|:)|attached\s+files\s*:)",
+    re.IGNORECASE,
+)
+_REPLY_BLOCK_END = re.compile(r"\(\s*end\s+of\s+tool\s+results\s*\)\]?[ \t]*\n?", re.IGNORECASE)
+# Text from a "[" on is held back this long, until it's clear whether a
+# note opens there.
+REPLY_NOTE_LOOKAHEAD = 32
+
+
+def _defuse_reply_notes(text):
+    return _REPLY_NOTE.sub(lambda note: "(" + note.group(0)[1:], text)
+
+
+class ReplyGuard:
+    """
+    A reply as it streams, without copied system notes (see _REPLY_NOTE):
+    feed() each piece of text, then finish(); both return the text that
+    may be shown. Shown, spoken and stored text are the same.
+    """
+
+    def __init__(self):
+        self._pending = ""
+        self._skipping = False  # inside a copied tool-results block
+
+    def feed(self, text):
+        self._pending += text
+        return self._run(final=False)
+
+    def finish(self):
+        return self._run(final=True)
+
+    def _run(self, final):
+        shown = []
+        while self._pending:
+            if self._skipping:
+                end = _REPLY_BLOCK_END.search(self._pending)
+                if end and end.end() == len(self._pending) and not final:
+                    break  # its "]" or line break may still come
+                if end:
+                    self._pending = self._pending[end.end():]
+                    self._skipping = False
+                    continue
+                if final:
+                    # Never closed: kept, but no longer passing for a note.
+                    shown.append(_defuse_reply_notes(self._pending))
+                    self._pending = ""
+                break
+            start = self._pending.find("[")
+            if start < 0:
+                shown.append(self._pending)
+                self._pending = ""
+                break
+            shown.append(self._pending[:start])
+            self._pending = self._pending[start:]
+            if not final and len(self._pending) < REPLY_NOTE_LOOKAHEAD:
+                break
+            note = _REPLY_NOTE.match(self._pending)
+            if note and note.group("block"):
+                self._skipping = True
+                continue
+            shown.append("(" if note else "[")
+            self._pending = self._pending[1:]
+        return "".join(shown)
+
+
+def guard_reply(text):
+    """A whole reply without copied system notes (as ReplyGuard)."""
+    guard = ReplyGuard()
+    return guard.feed(text) + guard.finish()
+
+
 def content_source(name, arguments):
     """Where a tool's outside content came from, in a few words."""
     arguments = arguments or {}
@@ -2195,7 +2276,10 @@ class AssistantCore:
                 {"id": s["action_id"], "summary": s["summary"], "status": s["status"]}
                 for s in task["steps"]
             ]
-        return interrupted_reply(reason, actions)
+        reply = interrupted_reply(reason, actions)
+        # Built from the action log, but summaries hold the model's
+        # arguments (a file name, say): no note openings from those.
+        return guard_reply(reply) if reply else reply
 
     def _stop_reason(self, error):
         """Why a request failed, for the task record."""
@@ -2233,6 +2317,8 @@ class AssistantCore:
         outside_sources = []
         turn_tools = []  # (name, arguments, result) for tool_notes
         spoken = []
+        # The model's text, without copied system notes, as it streams.
+        guard = ReplyGuard()
         attached_bytes = 0
 
         # Which chat this message belongs to (the latest one if not given;
@@ -2320,6 +2406,8 @@ class AssistantCore:
 
             if answer is not None:
                 # Settled without the model: nothing to guess or invent.
+                # (Task labels quote the user's words: no note openings.)
+                answer = guard_reply(answer)
                 self.memory.add("user", user_text, conversation_id)
                 self.memory.add("assistant", answer, conversation_id)
                 yield {"type": "text", "text": answer}
@@ -2417,8 +2505,10 @@ class AssistantCore:
                             calls.append(part.function_call)
 
                         elif part.text and not part.thought:
-                            spoken.append(part.text)
-                            yield {"type": "text", "text": part.text}
+                            shown = guard.feed(part.text)
+                            if shown:
+                                spoken.append(shown)
+                                yield {"type": "text", "text": shown}
 
                 if not calls:
                     break
@@ -2529,6 +2619,12 @@ class AssistantCore:
                 return
             yield done({"reply": self._failure_reply(error), "configured": True}, True)
             return
+
+        # What was held back at the end (a "[" near the end of the reply).
+        shown = guard.finish()
+        if shown:
+            spoken.append(shown)
+            yield {"type": "text", "text": shown}
 
         reply = "".join(spoken).strip()
 
