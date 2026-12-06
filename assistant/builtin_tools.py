@@ -358,6 +358,7 @@ def register_file_tools(registry, core):
         summarize=area.describe_write,
         precheck=area.precheck_write,
         identity=write_identity,
+        snapshot=area.snapshot_write,
     ))
 
 

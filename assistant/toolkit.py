@@ -112,6 +112,12 @@ class Tool:
     # play/pause toggles, next track) sets this to True: calling it again
     # is never taken for a repeat.
     repeatable: bool = False
+    # For tools that change a file: validated arguments -> the current
+    # state of what it would change (JSON-able), recorded when the
+    # approval card is shown. On approval it is passed to the function as
+    # expected=..., which refuses if things changed meanwhile. Never a
+    # parameter the model can set.
+    snapshot: Callable[..., Any] | None = None
 
     def __post_init__(self):
         if self.risk not in RISK_LEVELS:

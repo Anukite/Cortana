@@ -12,8 +12,11 @@ paths, drive letters, "..", and links that point outside the folder.
   note-like file types. Nothing can be deleted.
 """
 
+import codecs
+import hashlib
 import os
 import re
+import secrets
 from datetime import datetime
 from pathlib import Path
 
@@ -94,6 +97,78 @@ _RESERVED_NAMES = {
 }
 
 WRITE_MODES = ("create", "overwrite", "append")
+
+_READ_CHUNK = 1 << 16
+# Binary, no inheritance, nothing extra on other systems.
+_O_BINARY = getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0)
+
+
+def _file_id(stat):
+    """Which file this is (not just its name): device + file number.
+    None where the file system doesn't give a stable number."""
+    return f"{stat.st_dev}:{stat.st_ino}" if stat.st_ino else None
+
+
+def _scan(handle):
+    """
+    One pass over an open binary file: its hash and size, and what a
+    write needs to match it (UTF-8 BOM, line endings, last byte, whether
+    it is valid UTF-8).
+    """
+
+    digest = hashlib.sha256()
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    size, first, last = 0, b"", b""
+    crlf = lf = False
+    utf8 = True
+    previous = b""
+
+    handle.seek(0)
+    while True:
+        chunk = handle.read(_READ_CHUNK)
+        if not chunk:
+            break
+        if not first:
+            first = chunk[:3]
+        digest.update(chunk)
+        size += len(chunk)
+        joined = previous + chunk
+        crlf = crlf or b"\r\n" in joined
+        lf = lf or b"\n" in chunk
+        previous, last = chunk[-1:], chunk[-1:]
+        if utf8:
+            try:
+                decoder.decode(chunk)
+            except UnicodeDecodeError:
+                utf8 = False
+    if utf8:
+        try:
+            decoder.decode(b"", final=True)
+        except UnicodeDecodeError:
+            utf8 = False
+
+    return {
+        "sha256": digest.hexdigest(),
+        "size": size,
+        "bom": first == codecs.BOM_UTF8,
+        "newline": "\r\n" if crlf else ("\n" if lf else None),
+        "ends_with_newline": last == b"\n",
+        "utf8": utf8,
+    }
+
+
+def _encode(content, newline, bom=False):
+    """The text as bytes with the given line endings ("\r\n" or "\n")."""
+    text = content.replace("\r\n", "\n").replace("\r", "\n")
+    if newline != "\n":
+        text = text.replace("\n", newline)
+    return (codecs.BOM_UTF8 if bom else b"") + text.encode("utf-8")
+
+
+class FileChanged(ToolInputError):
+    """The file isn't the one the user approved a change to (nothing was
+    written). A ToolInputError, so it is recorded as "failed": known not
+    to have happened."""
 
 
 def default_files_dir(assistant_name):
@@ -601,28 +676,182 @@ class FileArea:
     def precheck_write(self, path, content, mode="create"):
         self.check_write(path, content, mode)
 
-    def write_file(self, path, content, mode="create"):
+    def snapshot_write(self, path, content, mode="create"):
+        """
+        The file's state when the approval card is shown, stored with the
+        pending action: whether it exists, which file it is, its size and
+        hash. On approval the write only goes ahead if the file is still
+        exactly that (see write_file's expected).
+        """
+
+        file, _, _ = self.check_write(path, content, mode)
+        try:
+            with file.open("rb") as handle:
+                stat = os.fstat(handle.fileno())
+                scan = _scan(handle)
+        except FileNotFoundError:
+            return {"exists": False}
+        except OSError as error:
+            raise ToolInputError(f"Can't read the current file to check it: {error.strerror or error}.")
+        return {"exists": True, "file_id": _file_id(stat), "size": scan["size"], "sha256": scan["sha256"]}
+
+    @staticmethod
+    def _compare(expected, stat, scan, relative_path):
+        """Raise FileChanged if an existing file isn't the approved one."""
+        if expected is None:
+            return
+        if not expected.get("exists"):
+            raise FileChanged(
+                f"Not written: '{relative_path}' was created by someone else while the "
+                "approval was waiting. The new file was kept as it is."
+            )
+        if expected.get("file_id") and _file_id(stat) and expected["file_id"] != _file_id(stat):
+            raise FileChanged(
+                f"Not written: '{relative_path}' was replaced by another file while the "
+                "approval was waiting. The newer file was kept as it is; read it again first."
+            )
+        if scan["sha256"] != expected.get("sha256") or scan["size"] != expected.get("size"):
+            raise FileChanged(
+                f"Not written: '{relative_path}' changed while the approval was waiting. "
+                "The newer version was kept as it is; read it again first."
+            )
+
+    @staticmethod
+    def _locked(relative_path):
+        return ToolInputError(
+            f"Not written: '{relative_path}' can't be changed right now (it may be open "
+            "in another program). Nothing was changed."
+        )
+
+    @staticmethod
+    def _gone(relative_path):
+        return FileChanged(
+            f"Not written: '{relative_path}' was deleted while the approval was waiting. "
+            "It was not created again."
+        )
+
+    def write_file(self, path, content, mode="create", expected=None):
+        """
+        expected: the file's state when the approval card was shown
+        (snapshot_write), passed by Cortana on approval, never by the
+        model. If the file has changed, been deleted, replaced or created
+        since, nothing is written (FileChanged) and the newer file stays.
+        """
 
         # Checked again at run time: things may have changed since the
         # approval card was shown.
         file, relative_path, existed = self.check_write(path, content, mode)
 
+        if expected is not None and expected.get("exists") and not existed:
+            raise self._gone(relative_path)
+        if expected is not None and not expected.get("exists") and existed:
+            self._compare(expected, None, None, relative_path)
+
         file.parent.mkdir(parents=True, exist_ok=True)
 
         if mode == "append" and existed:
-            current = file.read_text(encoding="utf-8", errors="replace")
-            separator = "" if not current or current.endswith("\n") else "\n"
-            with file.open("a", encoding="utf-8") as handle:
-                handle.write(separator + content)
+            created = self._append(file, relative_path, content, expected)
+        elif mode == "overwrite" and existed:
+            created = self._overwrite(file, relative_path, content, expected)
         else:
-            file.write_text(content, encoding="utf-8")
+            created = self._create(file, relative_path, content)
 
         return {
             "path": self.relative(file),
             "mode": mode,
-            "created": not existed,
+            "created": created,
             "size_bytes": file.stat().st_size
         }
+
+    def _create(self, file, relative_path, content):
+        """A new file, never replacing one (also not one that appeared a
+        moment ago). Line endings as this system writes text."""
+        try:
+            fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY)
+        except FileExistsError:
+            raise ToolInputError(
+                f"Not written: '{relative_path}' was created by someone else just now. "
+                "The new file was kept as it is."
+            ) from None
+        except PermissionError:
+            raise self._locked(relative_path) from None
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(_encode(content, os.linesep))
+        return True
+
+    def _append(self, file, relative_path, content, expected):
+        """
+        Real appending: opened for appending only (every write goes to the
+        end, so text someone adds meanwhile isn't overwritten), never
+        created again if it was deleted, checked on the same open file.
+        The new text uses the file's line endings; only UTF-8 files.
+        """
+        try:
+            fd = os.open(file, os.O_RDWR | os.O_APPEND | _O_BINARY)
+        except FileNotFoundError:
+            raise self._gone(relative_path) from None
+        except PermissionError:
+            raise self._locked(relative_path) from None
+        with os.fdopen(fd, "r+b") as handle:
+            stat = os.fstat(handle.fileno())
+            scan = _scan(handle)
+            self._compare(expected, stat, scan, relative_path)
+            if not scan["utf8"]:
+                raise ToolInputError(
+                    f"Not written: '{relative_path}' isn't UTF-8 text, so adding to it "
+                    "would mix two encodings. Nothing was changed."
+                )
+            newline = scan["newline"] or os.linesep
+            data = _encode(content, newline)
+            if scan["size"] and not scan["ends_with_newline"]:
+                data = newline.encode("ascii") + data
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return False
+
+    def _overwrite(self, file, relative_path, content, expected):
+        """
+        The new text goes to a temporary file next to it first, then
+        replaces the file in one step (never half-written). The file is
+        checked right before. Its line endings and UTF-8 BOM are kept.
+        """
+        try:
+            with file.open("rb") as handle:
+                stat = os.fstat(handle.fileno())
+                scan = _scan(handle)
+        except FileNotFoundError:
+            raise self._gone(relative_path) from None
+        except PermissionError:
+            raise self._locked(relative_path) from None
+        self._compare(expected, stat, scan, relative_path)
+
+        data = _encode(content, scan["newline"] or os.linesep, bom=scan["bom"])
+        temporary = file.with_name(f".{file.name}.{secrets.token_hex(4)}.cortana-tmp")
+        try:
+            with open(temporary, "xb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            # Last look: the same file, unchanged, still there.
+            try:
+                now = os.stat(file)
+            except FileNotFoundError:
+                raise self._gone(relative_path) from None
+            if _file_id(now) != _file_id(stat) or now.st_size != scan["size"] \
+                    or now.st_mtime_ns != stat.st_mtime_ns:
+                raise FileChanged(
+                    f"Not written: '{relative_path}' changed while it was being saved. "
+                    "The newer version was kept as it is."
+                )
+            try:
+                os.replace(temporary, file)
+            except PermissionError:
+                raise self._locked(relative_path) from None
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+        return False
 
     def describe_write(self, arguments):
         """One line for the approval card."""

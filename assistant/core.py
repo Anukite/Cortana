@@ -1391,11 +1391,25 @@ class AssistantCore:
         after_unknown = earlier is not None and earlier["status"] == "unknown"
 
         if tool.needs_approval or after_outside or after_unknown:
+            # What it would change, as it is now (e.g. the file's hash):
+            # checked again on approval, so a file that changes while the
+            # card waits is never overwritten.
+            snapshot = None
+            if tool.snapshot:
+                try:
+                    snapshot = tool.snapshot(**arguments)
+                except ToolInputError as error:
+                    result = {"error": str(error)}
+                    action_id = self.actions.log(
+                        name, tool.risk, arguments, summary, "invalid", result,
+                        conversation_id, task_id=task_id
+                    )
+                    return result, self.actions.get(action_id)
             action_id = self.actions.log(
                 name, tool.risk, arguments, summary, "pending",
                 conversation_id=conversation_id,
                 sources=list(outside_sources) or None,
-                task_id=task_id, target=target
+                task_id=task_id, target=target, snapshot=snapshot
             )
             message = (
                 f"Not done yet. Approval request #{action_id} was "
@@ -1450,7 +1464,7 @@ class AssistantCore:
             "result": shown,
         }
 
-    def _execute(self, tool, arguments):
+    def _execute(self, tool, arguments, extra=None):
         """
         Run a tool once. Returns (result, status):
         - "completed": it worked.
@@ -1463,7 +1477,9 @@ class AssistantCore:
         """
 
         try:
-            result = tool.function(**arguments)
+            # extra: what Cortana itself adds (never the model), e.g. the
+            # state a file had when its change was approved.
+            result = tool.function(**arguments, **(extra or {}))
             return result, "completed"
 
         except ToolInputError as error:
@@ -1505,7 +1521,11 @@ class AssistantCore:
             # Validate again: the stored arguments are what runs.
             try:
                 arguments = tool.validate(action["arguments"])
-                result, status = self._execute(tool, arguments)
+                extra = None
+                if tool.snapshot and action.get("snapshot") is not None:
+                    # Only if it is still what the card was shown for.
+                    extra = {"expected": action["snapshot"]}
+                result, status = self._execute(tool, arguments, extra)
                 result, _ = split_attachments(result)
             except ToolInputError as error:
                 result, status = {"error": str(error)}, "failed"

@@ -131,6 +131,14 @@ class ActionStore:
                     "ALTER TABLE tool_actions ADD COLUMN target TEXT"
                 )
 
+            # The state of what a pending action would change (e.g. the
+            # file's hash), recorded when the approval card was shown;
+            # checked again on approval (Tool.snapshot). Empty otherwise.
+            if "snapshot" not in columns:
+                db.execute(
+                    "ALTER TABLE tool_actions ADD COLUMN snapshot TEXT"
+                )
+
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_tool_actions_task
                 ON tool_actions (task_id)
@@ -149,10 +157,14 @@ class ActionStore:
         item["sources"] = (
             json.loads(item["sources"]) if item.get("sources") else []
         )
+        item["snapshot"] = (
+            json.loads(item["snapshot"]) if item.get("snapshot") else None
+        )
         return item
 
     def log(self, tool, risk, arguments, summary, status, result=None,
-            conversation_id=None, sources=None, task_id=None, target=None):
+            conversation_id=None, sources=None, task_id=None, target=None,
+            snapshot=None):
 
         now = _now().isoformat()
         finished = status not in ("pending", "running")
@@ -164,8 +176,8 @@ class ActionStore:
                 INSERT INTO tool_actions
                 (tool, risk, arguments, summary, status, result,
                  created_at, resolved_at, conversation_id, sources, task_id,
-                 target)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 target, snapshot)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     tool,
@@ -179,7 +191,8 @@ class ActionStore:
                     conversation_id,
                     _to_json(list(sources)) if sources else None,
                     task_id,
-                    target
+                    target,
+                    _to_json(snapshot) if snapshot is not None else None
                 )
             )
 
