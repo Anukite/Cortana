@@ -289,7 +289,10 @@ def register_file_tools(registry, core):
             f"Search inside the files in {location} (text files, PDFs and "
             "Word documents) for a word or phrase (case-insensitive). Also "
             "matches file names. Returns matching lines with file names "
-            "and line numbers (page numbers for PDFs)."
+            "and line numbers (page numbers for PDFs). Matches are short "
+            "previews, not the complete file: before answering with "
+            "numbers, dates or exact wording from a file, read it with "
+            "read_file."
         ),
         function=area.search_files,
         risk="read",

@@ -39,9 +39,19 @@ result, action = j.run_tool_call("search_files", {"query": "revenue", "path": "r
 # By line number: the 201-character line, once cut, reads like the 200 one.
 by_line = {m["line"]: m for m in result["matches"] if m["file"] == "reports/summary.txt"}
 
-check("the search note says results are previews and to read before quoting",
-      result["note"] == SEARCH_NOTE and "Previews only" in SEARCH_NOTE
-      and "read_file" in SEARCH_NOTE and "before quoting" in SEARCH_NOTE)
+check("the search note says results are previews, not the whole file",
+      result["note"] == SEARCH_NOTE and "Previews only, not the whole file" in SEARCH_NOTE)
+check("the search note makes reading the file mandatory before giving figures",
+      "Not enough to answer from" in SEARCH_NOTE
+      and "read_file the matching file before giving its numbers, dates or wording" in SEARCH_NOTE)
+check("the search note has no conditional wording left",
+      "before quoting" not in SEARCH_NOTE and " if " not in f" {SEARCH_NOTE.lower()} ")
+search_description = " ".join(j.registry.get("search_files").description.split())
+check("the search_files description says matches are previews, not the complete file",
+      "Matches are short previews, not the complete file" in search_description)
+check("the search_files description requires read_file before numbers, dates or exact wording",
+      "before answering with numbers, dates or exact wording from a file, read it with read_file"
+      in search_description)
 check("a short line is shown whole and not marked cut",
       by_line[1]["text"] == short_line and "cut" not in by_line[1])
 check("a line of exactly the limit is not marked cut",
