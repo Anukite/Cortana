@@ -38,17 +38,19 @@ r, a = j.run_tool_call("get_current_time", {})
 check("read tool runs immediately", "time" in r and a["status"] == "completed")
 
 # ---------- approval flow
-r, a = j.run_tool_call("open_url", {"url": "https://example.com"})
+_chat = j.memory.create_conversation()
+CHAT = _chat["id"] if isinstance(_chat, dict) else _chat  # actions always belong to a chat
+r, a = j.run_tool_call("open_url", {"url": "https://example.com"}, CHAT)
 check("write tool NOT run, pending created", r["status"] == "awaiting_approval" and a["status"] == "pending" and not opened)
 done = j.approve_action(a["id"])
 check("approve runs it once", done["status"] == "completed" and opened == ["https://example.com"])
 try: j.approve_action(a["id"]); check("double approve blocked", False)
 except ValueError as e: check("double approve blocked", "already completed" in str(e) and len(opened) == 1)
-check("approval note added to history", j.memory.recent(1)[0]["content"].startswith(f"[Action #{a['id']} was approved"))
+check("approval note added to history", j.memory.recent(1, conversation_id=CHAT)[0]["content"].startswith(f"[Action #{a['id']} was approved"))
 
-r, a = j.run_tool_call("open_url", {"url": "https://example.org"})
+r, a = j.run_tool_call("open_url", {"url": "https://example.org"}, CHAT)
 j.reject_action(a["id"])
-check("reject: not run, note added", len(opened) == 1 and "rejected by the user" in j.memory.recent(1)[0]["content"])
+check("reject: not run, note added", len(opened) == 1 and "rejected by the user" in j.memory.recent(1, conversation_id=CHAT)[0]["content"])
 try: j.approve_action(a["id"]); check("approve after reject blocked", False)
 except ValueError: check("approve after reject blocked", len(opened) == 1)
 

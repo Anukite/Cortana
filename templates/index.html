@@ -4211,6 +4211,9 @@
           loadActions();
         }
 
+        // The note the server saved for this outcome, in the open chat.
+        syncChatOutcomes();
+
         // Keep the Actions page's count and log current, without
         // replacing the card that now shows the outcome.
         if ($("actions-view").style.display === "block") {
@@ -4273,9 +4276,66 @@
         try {
           const response = await fetch("/api/actions?limit=1");
           const data = await response.json();
-          if (response.ok) setPendingBadge(data.pending.length);
+          if (response.ok) {
+            setPendingBadge(data.pending.length);
+            // A card in this chat that no longer waits (it expired, or was
+            // answered elsewhere): show what happened.
+            const waiting = new Set(data.pending.map((action) => action.id));
+            const stale = [...openCardsInChat()].some(
+              (card) => !waiting.has(Number(card.dataset.actionId)),
+            );
+            if (stale) syncChatOutcomes();
+          }
         } catch (error) {
           // Status polling already reports a lost connection.
+        }
+      }
+
+      function openCardsInChat() {
+        return [...$("conversation").querySelectorAll(".action-card")].filter(
+          (card) => card.querySelector(".action-buttons"),
+        );
+      }
+
+      // The server has already saved every outcome in the chat; this only
+      // shows the saved notes the open chat doesn't show yet, and marks
+      // its cards with their real state.
+      async function syncChatOutcomes() {
+        const chatId = currentChat;
+        if (chatId == null) return;
+        try {
+          const [chatResponse, actionsResponse] = await Promise.all([
+            fetch("/api/conversations/" + chatId),
+            fetch("/api/actions?limit=200"),
+          ]);
+          if (!chatResponse.ok || !actionsResponse.ok) return;
+          const chat = await chatResponse.json();
+          const log = await actionsResponse.json();
+          if (chatId !== currentChat) return; // another chat was opened meanwhile
+
+          const waiting = new Set(chat.pending.map((action) => action.id));
+          const byId = new Map(log.actions.map((action) => [action.id, action]));
+          openCardsInChat().forEach((card) => {
+            const id = Number(card.dataset.actionId);
+            const action = byId.get(id);
+            if (!waiting.has(id) && action && action.status !== "pending") {
+              markCardResolved(card, action);
+            }
+          });
+
+          let added = false;
+          chat.messages.forEach((item) => {
+            if (isNote(item) && !shownNotes.has(item.id)) {
+              shownNotes.add(item.id);
+              addMessage("assistant", item.content).classList.add("note");
+              added = true;
+            }
+          });
+          if (added) {
+            $("conversation").scrollTop = $("conversation").scrollHeight;
+          }
+        } catch (error) {
+          // Shown when the chat is opened again.
         }
       }
 
@@ -4339,6 +4399,16 @@
          currentChat is the open chat's id, or null for a new chat that
          is created on the server when its first message is sent. */
       let currentChat = null;
+      // Ids of the approval notes the open chat already shows (from its
+      // history or added live), so none is ever shown twice.
+      let shownNotes = new Set();
+
+      function isNote(item) {
+        return (
+          item.role === "assistant" &&
+          (item.content.startsWith("[Action #") || item.content.startsWith("[Task #"))
+        );
+      }
       let chatList = [];
       let chatBusy = false;
 
@@ -4409,6 +4479,7 @@
       function startNewChat() {
         if (chatBusy) return;
         currentChat = null;
+        shownNotes = new Set();
         $("conversation").innerHTML = greetingHTML;
         renderChatList();
         showPanel("CORE");
@@ -4426,9 +4497,11 @@
 
         const box = addMessage(role, item.content);
 
-        // Notes about approved or rejected actions.
-        if (role === "assistant" && item.content.startsWith("[Action #")) {
+        // Notes about approved, rejected or expired actions, and tasks
+        // that can be continued.
+        if (isNote(item)) {
           box.classList.add("note");
+          if (item.id != null) shownNotes.add(item.id);
         }
       }
 
@@ -4446,6 +4519,7 @@
           const d = await r.json();
 
           currentChat = chatId;
+          shownNotes = new Set();
           $("conversation").replaceChildren();
 
           if (!d.messages.length) {

@@ -325,30 +325,39 @@ class MemoryStore:
     # CONVERSATION MEMORY
     # -------------------------
 
-    def add(self, role, content, conversation_id=None, tool_notes=None):
+    def add(self, role, content, conversation_id=None, tool_notes=None, db=None):
         """Store a message in a chat (the latest one if none is given).
         tool_notes: a short summary of the reply's tool results, for the
-        model only."""
+        model only.
+        db: an open connection whose transaction the message joins (it is
+        then saved together with that change, or not at all)."""
 
         if conversation_id is None:
             conversation_id = self.latest_conversation_id()
 
         now = self.now()
 
-        with self.connect() as db:
+        if db is not None:
+            self._insert_message(db, role, content, now, conversation_id, tool_notes)
+            return
 
-            db.execute(
-                """
-                INSERT INTO messages
-                (role, content, created_at, conversation_id, tool_notes)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (role, content, now, conversation_id, tool_notes or None)
-            )
-            db.execute(
-                "UPDATE conversations SET updated_at = ? WHERE id = ?",
-                (now, conversation_id)
-            )
+        with self.connect() as db:
+            self._insert_message(db, role, content, now, conversation_id, tool_notes)
+
+    @staticmethod
+    def _insert_message(db, role, content, now, conversation_id, tool_notes):
+        db.execute(
+            """
+            INSERT INTO messages
+            (role, content, created_at, conversation_id, tool_notes)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (role, content, now, conversation_id, tool_notes or None)
+        )
+        db.execute(
+            "UPDATE conversations SET updated_at = ? WHERE id = ?",
+            (now, conversation_id)
+        )
 
     def recent(self, limit=12, conversation_id=None):
         """The last messages of one chat (the latest one if none is given)."""

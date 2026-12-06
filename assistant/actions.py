@@ -61,6 +61,13 @@ def _to_json(value):
 class ActionStore:
 
     def __init__(self):
+        # Set by the assistant core:
+        # - note_resolved(db, action): called inside the same transaction
+        #   that rejects or expires an action, so its chat note is saved
+        #   together with that change (exactly once, or not at all);
+        # - after_expired(actions): called after approvals expired.
+        self.note_resolved = None
+        self.after_expired = None
         self.initialize_database()
 
     def connect(self):
@@ -214,14 +221,22 @@ class ActionStore:
         stale = (_now() - STALE_RUNNING).isoformat()
 
         with self.connect() as db:
-            db.execute(
+            # RETURNING: exactly the actions this call expired. Callers
+            # running at the same time never get the same one (its status
+            # is no longer 'pending' for them), so each is reported once.
+            rows = db.execute(
                 """
                 UPDATE tool_actions
                 SET status = 'expired', resolved_at = ?
                 WHERE status = 'pending' AND created_at < ?
+                RETURNING *
                 """,
                 (_now().isoformat(), cutoff)
-            )
+            ).fetchall()
+            expired = sorted((self._row(row) for row in rows), key=lambda a: a["id"])
+            if self.note_resolved:
+                for action in expired:
+                    self.note_resolved(db, action)
             # Never run again: it may have happened.
             db.execute(
                 """
@@ -232,6 +247,10 @@ class ActionStore:
                 """,
                 (_now().isoformat(), _to_json(STALE_RUNNING_RESULT), stale)
             )
+
+        if expired and self.after_expired:
+            self.after_expired(expired)
+        return expired
 
     def claim_for_approval(self, action_id):
         """
@@ -276,16 +295,19 @@ class ActionStore:
         self.expire_old()
 
         with self.connect() as db:
-            cursor = db.execute(
+            row = db.execute(
                 """
                 UPDATE tool_actions
                 SET status = 'rejected', resolved_at = ?
                 WHERE id = ? AND status = 'pending'
+                RETURNING *
                 """,
                 (_now().isoformat(), action_id)
-            )
+            ).fetchone()
 
-            if cursor.rowcount == 1:
+            if row is not None:
+                if self.note_resolved:
+                    self.note_resolved(db, self._row(row))
                 return True, None
 
         action = self.get(action_id)

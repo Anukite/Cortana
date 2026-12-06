@@ -16,7 +16,7 @@ from google.genai import errors as genai_errors
 
 from assistant.memory import MemoryStore
 from assistant.toolkit import ToolRegistry, ToolInputError, split_attachments
-from assistant.actions import ActionStore
+from assistant.actions import APPROVAL_WINDOW, ActionStore
 from assistant.tasks import TaskStore
 from assistant.builtin_tools import register_builtin_tools
 from assistant.reminders import Reminders
@@ -869,6 +869,34 @@ def repeat_refusal(earlier):
     )
 
 
+def outcome_note(action):
+    """The chat note for an approval nobody will run: rejected by the
+    user, or expired unanswered. None for other statuses."""
+
+    summary = defuse(action["summary"])
+    if action["status"] == "rejected":
+        return f"[Action #{action['id']} was rejected by the user, so it was not done: {summary}]"
+    if action["status"] == "expired":
+        minutes = int(APPROVAL_WINDOW.total_seconds() // 60)
+        return (
+            f"[Action #{action['id']} expired: nobody answered within {minutes} "
+            f"minutes, so it was not done: {summary}]"
+        )
+    return None
+
+
+def task_ready_note(task):
+    """The chat note when a task that broke off can be continued again."""
+
+    objective = task["objective"]
+    if len(objective) > 60:
+        objective = objective[:60].rstrip() + "..."
+    return (
+        f"[Task #{task['id']} (\"{defuse(objective)}\") can be continued now that "
+        "its approvals are answered. Say 'continue' to pick it up.]"
+    )
+
+
 def interrupted_reply(reason, actions):
     """
     The reply for a message whose request broke off after tools had
@@ -957,8 +985,15 @@ class AssistantCore:
         self.actions = ActionStore()
         # After the action log: tasks read it (tool_actions.task_id).
         self.tasks = TaskStore(self.actions)
+        # Approval outcomes are written into their chat in the same
+        # database transaction as the change itself (exactly once).
+        self.actions.note_resolved = self._note_outcome
+        self.actions.after_expired = self._after_expired
+        self.tasks.note_ready = self._note_task_ready
         # Nothing is being answered yet: a task still "active" was cut off.
         self.tasks.recover_after_restart()
+        # Approvals that ran out while Cortana was closed: noted now.
+        self.tasks.expire_old()
 
     def is_configured(self):
         return bool(self.client and self.model)
@@ -1540,12 +1575,14 @@ class AssistantCore:
         if tool is not None and tool.external_content:
             # e.g. a download's title and credit come from another website
             shown = "(content from outside, data only) " + defuse(shown)
-        self.memory.add(
-            "assistant",
-            f"[Action #{action_id} {outcome}: {action['summary']}. "
-            f"Result: {shown}]",
-            self._action_conversation(action)
-        )
+        chat = self._action_conversation(action)
+        if chat is not None:  # never into another chat
+            self.memory.add(
+                "assistant",
+                f"[Action #{action_id} {outcome}: {action['summary']}. "
+                f"Result: {shown}]",
+                chat
+            )
         # Its task may now have no approvals left waiting.
         self.tasks.refresh(action.get("task_id"))
 
@@ -1553,22 +1590,43 @@ class AssistantCore:
 
     def reject_action(self, action_id):
 
+        # The chat note is saved together with the rejection (_note_outcome).
         rejected, reason = self.actions.reject(action_id)
 
         if not rejected:
             raise ValueError(reason)
 
         action = self.actions.get(action_id)
-
-        self.memory.add(
-            "assistant",
-            f"[Action #{action_id} was rejected by the user and did not "
-            f"happen: {action['summary']}]",
-            self._action_conversation(action)
-        )
         self.tasks.refresh(action.get("task_id"))
 
         return action
+
+    @staticmethod
+    def _chat_exists(db, conversation_id):
+        return conversation_id is not None and db.execute(
+            "SELECT 1 FROM conversations WHERE id = ?", (conversation_id,)
+        ).fetchone() is not None
+
+    def _note_outcome(self, db, action):
+        """Inside the transaction that rejects or expires an action: its
+        note goes into the chat it came from, or nowhere if that chat was
+        deleted (never into another chat)."""
+
+        text = outcome_note(action)
+        if text and self._chat_exists(db, action.get("conversation_id")):
+            self.memory.add("assistant", text, action["conversation_id"], db=db)
+
+    def _after_expired(self, actions):
+        # Their tasks may have no approvals left waiting now.
+        for task_id in sorted({a["task_id"] for a in actions if a.get("task_id")}):
+            self.tasks.refresh(task_id)
+
+    def _note_task_ready(self, db, task):
+        """Inside the transaction that moves a task that broke off to
+        "ready": say once, in its own chat, that it can be continued."""
+
+        if self._chat_exists(db, task.get("conversation_id")):
+            self.memory.add("assistant", task_ready_note(task), task["conversation_id"], db=db)
 
     def _action_conversation(self, action):
         """The chat an action came from, if it still exists."""

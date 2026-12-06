@@ -84,6 +84,10 @@ class TaskStore:
         # The action log (ActionStore), to expire approvals before tasks
         # are looked at. Its table must exist: create it first.
         self.actions = actions
+        # Set by the assistant core: note_ready(db, task), called inside
+        # the transaction that moves a task that broke off to "ready", so
+        # the "can be continued" note is saved with that change, once.
+        self.note_ready = None
         self.initialize_database()
 
     def connect(self):
@@ -196,7 +200,10 @@ class TaskStore:
                 if not self._count(db, task_id, "status = 'pending'"):
                     approved = self._count(db, task_id, "started_at IS NOT NULL")
                     can_go_on = approved or row["stop_reason"] is not None
-                    self._move(db, task_id, "ready" if can_go_on else "abandoned", keep_reason=True)
+                    moved = self._move(db, task_id, "ready" if can_go_on else "abandoned", keep_reason=True)
+                    if moved and can_go_on and row["stop_reason"] is not None and self.note_ready:
+                        task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+                        self.note_ready(db, dict(task))
 
         return self.get(task_id)
 
