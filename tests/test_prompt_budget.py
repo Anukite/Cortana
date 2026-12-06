@@ -28,6 +28,9 @@ check("the tool descriptions stay within budget", tools <= TOOLS_BUDGET)
 check("the file rules still say where files are",
       "only access the user's files folder" in core_module.SYSTEM_PROMPT
       and "Paths are relative to it" in core_module.SYSTEM_PROMPT)
+check("the file rules say search results are previews to read before quoting",
+      "Search results are\n  only previews" in core_module.SYSTEM_PROMPT
+      and "read the file before quoting" in core_module.SYSTEM_PROMPT)
 check("the safety rules are all still there", all(
     rule in core_module.SYSTEM_PROMPT for rule in (
         "Never invent tool results.",

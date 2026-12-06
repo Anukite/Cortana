@@ -108,7 +108,9 @@ FILE RULES:
 - You can only access the user's files folder, through list_files,
   read_file, search_files and write_file. Paths are relative to it.
 - When the user mentions their notes or files, look before answering:
-  list or search first, then read the relevant file.
+  list or search first, then read the relevant file. Search results are
+  only previews: if the answer depends on exact figures, dates or
+  wording, read the file before quoting.
 - You can read and search PDFs and Word (.docx) files too. When you
   quote or summarize one, mention the page numbers for PDFs. If a
   document is long, read the parts you need (next_start) instead of
