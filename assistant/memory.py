@@ -369,7 +369,7 @@ class MemoryStore:
 
             rows = db.execute(
                 """
-                SELECT role, content, tool_notes
+                SELECT role, content, tool_notes, created_at
                 FROM messages
                 WHERE conversation_id = ?
                 ORDER BY id DESC
@@ -383,6 +383,8 @@ class MemoryStore:
             item = {"role": row["role"], "content": row["content"]}
             if row["tool_notes"]:
                 item["tool_notes"] = row["tool_notes"]
+                # When those tools ran: replayed notes say it's an earlier reply.
+                item["tool_notes_at"] = row["created_at"]
             messages.append(item)
         return messages
 
