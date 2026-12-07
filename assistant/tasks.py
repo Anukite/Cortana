@@ -36,12 +36,18 @@ decide what to do.
 
 Automatic continuation (after the user approved the task's last waiting
 action, see claim_continuation): a "ready" task may go on by itself, but
-only with the model rounds its answers have left (round_budget). Each
-answer reserves its rounds when it starts (the budget is set to 0) and
-gives back the ones it didn't use when it ends (finish_turn). So all the
-answers that follow one user message share MAX_TOOL_ROUNDS between them,
-a crash leaves 0 (never more than what was really left), and only a
-message from the user grants a fresh set of rounds.
+only with the model rounds its answers have left (round_budget), and
+only if some are left. Each answer reserves its rounds when it starts
+(the budget is set to 0) and gives back the ones it didn't use when it
+ends (finish_turn). So all the answers that follow one user message
+share MAX_TOOL_ROUNDS between them, a crash leaves 0 (never more than
+what was really left), and only a message from the user grants a fresh
+set of rounds. One exception: a continuation with a single round left
+gets MIN_CONTINUATION_ROUNDS (2), because one tool step and the reply
+that reports it take two model requests. That can happen only once per
+user message (a continuation that stops at a new approval uses both
+rounds and leaves 0), so one user message leads to at most
+MAX_TOOL_ROUNDS + 1 model requests.
 """
 
 import json
@@ -66,6 +72,11 @@ RESUMABLE = ("interrupted", "ready", "waiting_approval")
 
 # Why an answer stopped early (stop_reason).
 STOP_REASONS = ("round_limit", "error", "timeout", "quota", "empty_reply", "stopped")
+
+# The fewest rounds an automatic continuation is given, if it has any
+# left: one tool step and the reply that reports it. A task with 0 left
+# is never eligible (ELIGIBLE), so 0 is never raised.
+MIN_CONTINUATION_ROUNDS = 2
 
 # Actions that keep a task waiting: asked for, or approved and still running.
 UNSETTLED = "status IN ('pending', 'running')"
@@ -302,8 +313,10 @@ class TaskStore:
         so nothing can change in between and only one caller can win: a
         second automatic continuation or the user's "continue" finds it
         "active". The rounds left are reserved (budget set to 0) and
-        returned: the continuation may use only those. None if the task
-        can't continue by itself.
+        returned, but at least MIN_CONTINUATION_ROUNDS (1 left gives 2;
+        2 or more are returned unchanged; 0 is never eligible): the
+        continuation may use only those. None if the task can't continue
+        by itself.
         """
 
         db = self.connect()
@@ -329,7 +342,7 @@ class TaskStore:
                     db.execute("ROLLBACK")
                     return None
                 db.execute("COMMIT")
-                return int(row["round_budget"])
+                return max(int(row["round_budget"]), MIN_CONTINUATION_ROUNDS)
             except BaseException:
                 if db.in_transaction:
                     db.execute("ROLLBACK")

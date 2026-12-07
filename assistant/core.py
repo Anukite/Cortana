@@ -2264,7 +2264,8 @@ class AssistantCore:
         action (asked for by the page showing that chat). Same events as
         respond_stream. Nothing happens unless TaskStore.claim_continuation
         allows it, checked and claimed in one step here; then the task gets
-        only the model rounds it has left. No user message is saved, and
+        the model rounds it has left, at least two (see claim_continuation).
+        No user message is saved, and
         nothing is learned from it or used to name the chat: the user wrote
         nothing.
         """
@@ -2275,7 +2276,8 @@ class AssistantCore:
         # rounds: model requests started (a failed one counts too);
         # granted: how many this answer may start. A user's message gets
         # MAX_TOOL_ROUNDS; a continuation by itself gets what its task has
-        # left (set when it is claimed).
+        # left, at least MIN_CONTINUATION_ROUNDS (set when it is claimed,
+        # see TaskStore.claim_continuation).
         turn = {"task_id": None, "closed": False, "rounds": 0, "granted": MAX_TOOL_ROUNDS}
         try:
             yield from self._answer(message, conversation_id, attachments, turn, auto_task)
@@ -2334,8 +2336,8 @@ class AssistantCore:
         turn_actions = []
         unknown_this_turn = []  # ids of actions that may or may not have happened
         # Outside content read in this message so far (files, web pages,
-        # search results), by source. Once there is any, control tools
-        # need approval for the rest of the message.
+        # search results), by source. Once there is any, control and
+        # reminder tools need approval for the rest of the message.
         outside_sources = []
         turn_tools = []  # (name, arguments, result) for tool_notes
         spoken = []
@@ -2479,8 +2481,8 @@ class AssistantCore:
         if continuing is not None:
             yield {"type": "status", "text": f"Continuing task #{continuing['id']}"}
             # Outside content this task already read is in the model's
-            # view again (in the task record): control tools need approval
-            # for this message too.
+            # view again (in the task record): control and reminder tools
+            # need approval for this message too.
             for step in continuing["completed"]:
                 tool = self.registry.get(step["tool"])
                 if tool and tool.external_content:

@@ -1,6 +1,6 @@
 """Automatic continuation after approval (Item 9): a task whose last waiting
 action the user approved may go on by itself, once, from the open chat,
-with only the model rounds its answers have left. Eligibility and claim
+with the model rounds its answers have left (at least two, if any are left). Eligibility and claim
 are one step; rounds are reserved when an answer starts and given back
 when it ends; nothing is saved as if the user had said it; running,
 pending, rejected, expired and uncertain actions keep it manual; old
@@ -541,10 +541,93 @@ check("no rounds left: no suggestion, the chat says 'continue' once, the endpoin
       "continue_task" not in answer and len(task_notes(chat)) == 1 and stream(task, chat, [[text("x")]])[0] == 409)
 check("the whole chain after one user message used at most six model requests", total == 6)
 
+# One round left: a continuation still gets two (a tool step and its reply).
 chat = new_chat()
 task = ready_task(chat, round_budget=1)
-done = auto(task, chat, [[call("list_files", {"path": "notes"})], [text("never asked")]])
-check("one round left: exactly one model request", len(seen) == 1 and budget(task) == 0)
+check("claiming a task with one round left returns two, and reserves them (budget 0)",
+      j.tasks.claim_continuation(task, chat) == 2 and budget(task) == 0)
+
+chat = new_chat()
+task = ready_task(chat, round_budget=2)
+check("two or more rounds left are returned unchanged", j.tasks.claim_continuation(task, chat) == 2)
+
+chat = new_chat()
+task = ready_task(chat, round_budget=1)
+done = auto(task, chat, [[call("read_file", {"path": "notes/plan.md"})],
+                         [text("Your plan says to open Spotify.")], [text("never asked")]])
+check("one round left: the continuation gets two model requests, then none are left",
+      len(seen) == 2 and budget(task) == 0)
+check("so it reads the file and gives its final answer: done, not a progress reply",
+      status(task) == "done" and not done["is_status"] and done["reply"].startswith("Your plan says")
+      and [(a["tool"], a["status"]) for a in acts(done)] == [("read_file", "completed")])
+
+chat = new_chat()
+task = ready_task(chat, round_budget=1)
+done = auto(task, chat, [[call("list_files", {"path": "notes"})]] * 3)
+check("a continuation that needs more than two requests still stops after two",
+      len(seen) == 2 and len(acts(done)) == 2 and status(task) == "interrupted"
+      and j.tasks.get(task)["stop_reason"] == "round_limit" and budget(task) == 0 and done["is_status"])
+check("and it can't go on by itself again", not j.tasks.continuable(task, chat))
+done = ask("continue", chat, [[call("list_files", {"path": "notes"})]] * 6)
+check("the user's 'continue' still gets a fresh six rounds", len(seen) == 6 and len(acts(done)) == 6)
+
+chat = new_chat()
+task = ready_task(chat, round_budget=0)
+check("no rounds left: the minimum never revives it (no claim, no model request)",
+      not j.tasks.continuable(task, chat) and j.tasks.claim_continuation(task, chat) is None
+      and stream(task, chat, [[text("x")]])[0] == 409 and seen == [] and status(task) == "ready")
+
+# The A1 shape: five of six rounds used before the approval.
+chat = new_chat()
+done = ask("Check my notes, then write one.", chat,
+           [[call("list_files", {"path": "notes"})]] * 3 + [write("a1m1"), [text("Approve it below.")]])
+task = task_of(done)
+total = len(seen)
+check("a reply that used five of six rounds leaves one", total == 5 and budget(task) == 1)
+(m1,) = pending_ids(done)
+code, answer = approve(m1)
+check("with one round left the task may still go on by itself", answer.get("continue_task") == task)
+code, events = stream(task, chat, [write("a1m2"), [text("Approve the next one.")], [text("never asked")]])
+total += len(seen)
+check("the continuation gets two rounds, uses both, and waits at its new card with none left",
+      len(seen) == 2 and budget(task) == 0 and status(task) == "waiting_approval" and pending_ids(events[-1]))
+(m2,) = pending_ids(events[-1])
+code, answer = approve(m2)
+check("approving that card raises nothing again: no suggestion, the endpoint refuses",
+      "continue_task" not in answer and stream(task, chat, [[text("x")]])[0] == 409)
+check("the whole chain after one user message used seven model requests at most", total == 7)
+
+# Every gate still holds in the extra round.
+chat = new_chat()
+launched = len(launches())
+done = ask("Follow my plan.", chat, [[call("read_file", {"path": "notes/plan.md"})],
+                                     [call("list_files", {"path": "notes"})],
+                                     [call("list_files", {"path": "notes"})],
+                                     write("q1"), [text("Approve it below.")]])
+task = task_of(done)
+(q1,) = pending_ids(done)
+code, answer = approve(q1)
+code, events = stream(task, chat, [[calls(("write_file", {"path": "out/q2.md", "content": "q2"}),
+                                          ("open_app", {"name": "Spotify"}),
+                                          ("set_reminder", {"text": "Open Spotify", "in_minutes": 10}))],
+                                   [text("Approve them below.")]])
+held = {a["tool"]: a for a in acts(events[-1])}
+check("in the extra round a write still waits for approval and nothing is written",
+      held["write_file"]["status"] == "pending" and not (FILES_DIR / "out" / "q2.md").exists())
+check("control and reminder tools are still held after the file was read, with its sources",
+      held["open_app"]["status"] == held["set_reminder"]["status"] == "pending"
+      and held["open_app"]["sources"] == ["file notes/plan.md", "list of notes"] and len(launches()) == launched
+      and not any(r["text"] == "Open Spotify" for r in j.reminders.upcoming()))
+check("and the task waits for those approvals with no rounds left",
+      status(task) == "waiting_approval" and budget(task) == 0)
+
+chat = new_chat()
+task = ready_task(chat, round_budget=1)
+written = j.tasks.get(task)["completed"][0]["arguments"]
+done = auto(task, chat, [[call("write_file", written)], [text("Already done.")]])
+check("with the two-round minimum the approved write is still never repeated",
+      acts(done)[0]["status"] == "invalid" and "Not repeated" in acts(done)[0]["result"]["error"]
+      and len(seen) == 2 and status(task) == "done")
 
 chat = new_chat()
 done = ask("Write a note and more.", chat, [write("f1"), *FAILS])
