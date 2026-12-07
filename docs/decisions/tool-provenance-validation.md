@@ -1,6 +1,6 @@
 # Tool provenance — validation
 
-**Status:** Closed — both targeted paths passed (2026-12-06)
+**Status:** Validation closed — both targeted paths passed (2026-12-06); see Limitations for the scope of this validation.
 
 Implementation commit: `ac6f8262af66163f54738a6829fbb2997568547f`
 ("Distinguish historical tool results from current execution").
@@ -127,5 +127,5 @@ result or performed a new read.
 ## Conclusion
 
 Both targeted paths passed: a fresh read reported truthfully, and use
-of earlier tool results without claiming a new read. The tool-provenance
-fix is closed.
+of earlier tool results without claiming a new read. This validation
+is closed, within the limits listed above.

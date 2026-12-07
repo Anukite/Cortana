@@ -98,9 +98,9 @@ check("2: the earlier read is replayed once, in the earlier model turn",
       len(notes) == 1 and notes[0][0] == "model")
 note = notes[0][1]
 check("2: the note keeps its opening", note.startswith(OPENING + ", "))
-check("2: the note says it is from an earlier reply, with that reply's time",
-      f"from an earlier reply ({reply_time}), not the current one" in note and reply_time)
-check("2: and that those tools ran then, not now", "those tools ran then, not now" in note)
+check("2: the note says it is from an earlier reply, with the time that reply was saved",
+      f"from an earlier reply (saved {reply_time}), not the current one" in note and reply_time)
+check("2: and that those tools ran during that reply, not now", "those tools ran during that reply, not now" in note)
 check("2: the note comes before that reply's own text",
       [p.text for p in request[-2].parts][-1] == "Monday, Chief.")
 check("2: the current user turn has no tool results",
@@ -147,7 +147,7 @@ check("5: each earlier reply's tools are replayed in its own model turn, in orde
       and "search_files(" in notes[0][1] and "read_file(" in notes[1][1])
 check("5: each with its own reply's time",
       first_time != second_time
-      and f"({first_time})" in notes[0][1] and f"({second_time})" in notes[1][1])
+      and f"(saved {first_time})" in notes[0][1] and f"(saved {second_time})" in notes[1][1])
 for n in range(core_module.TOOL_NOTES_REPLIES):
     run(chat5, f"time {n}?", [[call("get_current_time", {})], [text(f"Time {n}.")]])
 run(chat5, "last", [[text("Done.")]])
@@ -205,5 +205,35 @@ check("7: the prompt still explains the notes and forbids writing one",
 plain = j.memory.recent(2, conversation_id=chat4)
 check("7: messages without tool notes are returned as before",
       all(set(m) == {"role", "content"} for m in plain))
+
+# A stored time that can be read but not shown in local time (outside the date range).
+for edge in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"):
+    try:
+        shown, error = core_module.notes_time(edge), None
+    except Exception as e:
+        shown, error = None, e
+    check(f"7: no time (and no error) for {edge!r}" + (f" [raised {type(error).__name__}: {error}]" if error else ""),
+          error is None and shown is None)
+
+chat7 = new_chat()
+run(chat7, "read minutes.txt", [[call("read_file", {"path": "minutes.txt"})], [text("Monday.")]])
+with j.memory.connect() as db:
+    changed = db.execute(
+        "UPDATE messages SET created_at = ? WHERE conversation_id = ? AND role = 'assistant' AND tool_notes IS NOT NULL",
+        ("0001-01-01T00:00:00+01:00", chat7),
+    ).rowcount
+check("7: exactly one stored reply was given an unusable time", changed == 1)
+try:
+    done, error = run(chat7, "and now?", [[text("Still Monday.")]]), None
+except Exception as e:
+    done, error = None, e
+check("7: a stored reply with an unusable time doesn't break the next message"
+      + (f" [raised {type(error).__name__}: {error}]" if error else ""),
+      error is None and "Still Monday" in (done or {}).get("reply", ""))
+notes = note_texts(requests[0]) if requests else []
+check("7: its notes are replayed without a time, still marked earlier",
+      len(notes) == 1 and notes[0][1].startswith(OPENING + ", from an earlier reply, not the current one"))
+check("7: and the user's message is saved",
+      j.memory.recent(2, conversation_id=chat7)[0]["content"] == "and now?")
 
 finish()
