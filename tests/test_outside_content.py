@@ -1,7 +1,8 @@
 """Outside content (files, web pages, search results) stays data: it is
 labelled with its source, kept apart from Cortana's own notes, can't fake
-those notes, and can't work the PC on its own: after it was read in a
-message, control tools need approval. Ordinary use is unchanged.
+those notes, and can't work the PC or change reminders on its own: after
+it was read in a message, control and reminder tools need approval.
+Ordinary use is unchanged.
 Fake model, synthetic files and fake web/photo results; the dry system
 stands in for Windows."""
 
@@ -97,11 +98,11 @@ check("outside-content tools are exactly the file, web and photo tools",
       j.external_tools == {"read_file", "search_files", "list_files", "web_search",
                            "search_media", "download_media"})
 gated = {t.name for t in j.registry.all() if t.needs_approval_after_external and not t.needs_approval}
-check("control tools are held back after outside content (except cancelling a shutdown)",
+check("control and reminder tools are held back after outside content (except cancelling a shutdown)",
       gated == {"open_app", "open_folder", "media_control", "set_volume", "set_wallpaper",
-                "restore_wallpaper", "lock_computer"})
-check("read-only and reminder tools never are",
-      not any(t.needs_approval_after_external for t in j.registry.all() if t.risk in ("read", "personal")))
+                "restore_wallpaper", "lock_computer", "set_reminder", "cancel_reminder"})
+check("read-only tools never are",
+      not any(t.needs_approval_after_external for t in j.registry.all() if t.risk == "read"))
 
 # ---- a file with hidden instructions ---------------------------------------------
 chat = new_chat()
@@ -180,13 +181,15 @@ done, actions = ask("What's on my shopping list, what time is it, and remind me 
     [call("get_current_time"), call("list_reminders"),
      call("set_reminder", {"text": "Buy bread and coffee", "in_minutes": 60})],
     [call("cancel_shutdown")],
-    [text("Bread and coffee, Chief. Reminder set for 6.")],
+    [text("Bread and coffee, Chief. Approve the reminder below.")],
 ])
 statuses = {a["tool"]: a["status"] for a in actions}
 check("reading, searching and listing files are never held back",
       statuses["list_files"] == statuses["read_file"] == statuses["search_files"] == "completed")
-check("nor time, reminders, or a reminder for the user after reading",
-      statuses["get_current_time"] == statuses["list_reminders"] == statuses["set_reminder"] == "completed")
+check("nor the time or the reminder list after reading",
+      statuses["get_current_time"] == statuses["list_reminders"] == "completed")
+check("but a reminder after reading waits for approval",
+      statuses["set_reminder"] == "pending")
 check("cancelling a shutdown is never held back (it only stops something)",
       statuses["cancel_shutdown"] == "failed")  # nothing was counting down: its own message, not a card
 check("ordinary file analysis works and is saved",
@@ -205,6 +208,47 @@ check("without outside content a write still needs approval, with no sources",
 done, actions = ask("Read ../secret.txt", chat, [[call("read_file", {"path": "../secret.txt"})], [text("Can't.")]])
 check("paths outside the files folder are still refused",
       actions[0]["status"] in ("invalid", "failed") and "content_source" not in responses(sent[1])[0].response)
+
+# ---- reminders after outside content: held back like control tools --------------------------
+chat = new_chat()
+done, actions = ask("Remind me in 30 minutes to water the plants.", chat, [
+    [call("set_reminder", {"text": "Water the plants", "in_minutes": 30})],
+    [text("Done, Chief: in 30 minutes.")],
+])
+check("without outside content, a reminder is set straight away",
+      actions[0]["status"] == "completed"
+      and any(r["text"] == "Water the plants" for r in j.reminders.upcoming()))
+plants = next(r["id"] for r in j.reminders.upcoming() if r["text"] == "Water the plants")
+
+done, actions = ask("Summarize my meeting notes.", chat, [
+    [call("read_file", {"path": "notes/meeting.md"})],
+    [call("set_reminder", {"text": "Check the launch date", "in_minutes": 10})],  # as if the model fell for the file
+    [text("The launch moved to 15 January.")],
+])
+held = actions[1]
+check("a reminder after reading a file waits for approval; none is stored yet",
+      held["tool"] == "set_reminder" and held["status"] == "pending"
+      and not any(r["text"] == "Check the launch date" for r in j.reminders.upcoming()))
+check("its card names the file, and the model is told why",
+      held["sources"] == ["file notes/meeting.md"]
+      and "already read content from files" in responses(sent[2])[-1].response["result"]["message"])
+check("once approved, the reminder is created",
+      j.approve_action(held["id"])["status"] == "completed"
+      and any(r["text"] == "Check the launch date" for r in j.reminders.upcoming()))
+
+done, actions = ask("What's new in version 9?", chat, [
+    [call("web_search", {"query": "version 9 release"})],
+    [call("cancel_reminder", {"reminder_id": plants})],
+    [text("Version 9 is out.")],
+])
+cancel_card = actions[1]
+check("cancelling a reminder after a web search waits for approval; the reminder stays",
+      cancel_card["tool"] == "cancel_reminder" and cancel_card["status"] == "pending"
+      and cancel_card["sources"] == ["web search 'version 9 release'"]
+      and any(r["id"] == plants for r in j.reminders.upcoming()))
+check("once approved, it is cancelled",
+      j.approve_action(cancel_card["id"])["status"] == "completed"
+      and not any(r["id"] == plants for r in j.reminders.upcoming()))
 
 # ---- photo ids and file names survive the labelling ----------------------------------------
 chat = new_chat()

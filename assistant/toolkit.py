@@ -11,7 +11,8 @@ Every tool is declared once, in one place, with:
 Risk levels:
 - "read":     only looks at information. Runs immediately.
 - "personal": changes only the assistant's own notes for the user, such
-              as reminders, which are easy to undo. Runs immediately.
+              as reminders, which are easy to undo. Runs immediately,
+              unless outside content was read first (see below).
 - "control":  a small, easy-to-undo change on this computer that the
               user asked for: volume, play/pause, opening an app or
               folder, the wallpaper, locking the screen. Runs immediately.
@@ -22,8 +23,9 @@ Risk levels:
 Outside content: tools marked external_content return text that comes
 from outside Cortana (file contents and names, web pages, search
 results). It reaches the model marked as data, never as instructions,
-and once such content was read in a message, "control" tools need
-approval for the rest of that message (see needs_approval_after_external).
+and once such content was read in a message, "personal" and "control"
+tools need approval for the rest of that message (see
+needs_approval_after_external).
 
 Repeats: every tool that changes something (any risk but "read") is
 checked against earlier actions before it runs, so the same operation
@@ -131,8 +133,9 @@ class Tool:
     def needs_approval_after_external(self):
         """Needs approval when the same message already read outside
         content: text in a file or on a web page must not be able to
-        work this PC without the user seeing it first."""
-        return self.needs_approval or (self.risk == "control" and self.gate_after_external)
+        work this PC or change the user's reminders without the user
+        seeing it first."""
+        return self.needs_approval or (self.risk in ("personal", "control") and self.gate_after_external)
 
     @property
     def changes_state(self):

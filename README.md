@@ -141,7 +141,8 @@ available to you, replace it with one listed in Google AI Studio.
   offline.
 - **Reminders & timers:** "remind me in 20 minutes to check the oven",
   "set a timer for 5 minutes", "remind me tomorrow at 9 to call the bank".
-  They run right away (no approval card) and are listed on the
+  They run right away (no approval card, unless she read a file or web
+  page earlier in the same message) and are listed on the
   **Automation** tab, where you can also add or cancel them. When one is
   due she plays a soft chime and says it in Heart's voice, even with her
   window hidden (without the local voice, the page reads it with the
@@ -186,7 +187,8 @@ available to you, replace it with one listed in Google AI Studio.
   and on the **Actions** page, and run only after you approve. Requests expire
   after 15 minutes. Every tool call is logged. Small computer actions you
   ask for (risk level `control`: volume, opening an app, locking) and
-  reminders (`personal`) run right away.
+  reminders (`personal`) run right away, unless a file, web page or search
+  result was read earlier in the same message; then they wait for approval.
 - **Long-term memory:** after each reply, facts you state are extracted in the
   background (categories: preference, project, decision, learning). Sensitive
   content (passwords, keys, emails, long numbers) is filtered out.

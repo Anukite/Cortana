@@ -149,7 +149,8 @@ PHOTO AND VIDEO RULES:
 REMINDER RULES:
 - Use set_reminder for reminders and timers ("remind me in 20 minutes
   to...", "set a timer for 5 minutes", "remind me tomorrow at 9 to...").
-  They run right away, no approval needed, and the user can cancel them.
+  They run right away, but need approval if this message already read
+  outside content. The user can cancel them.
 - Work out dates from CURRENT TIME at the end of these instructions.
   If the time is unclear ("later", "in the evening"), ask instead of
   guessing.
@@ -1473,8 +1474,9 @@ class AssistantCore:
           rules, and the model is shown the earlier action; if that
           one's outcome is unknown, the new one needs approval.
         - outside_sources: outside content (files, web pages, search
-          results) this message already read. Then "control" tools need
-          approval too, and every approval card lists those sources.
+          results) this message already read. Then "personal" and
+          "control" tools need approval too, and every approval card
+          lists those sources.
         - task_id: the task (assistant/tasks.py) this call is a step of;
           stored with the action, which is the step's record.
         - "read" tools: run immediately.

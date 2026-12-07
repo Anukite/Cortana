@@ -366,7 +366,7 @@ def register_file_tools(registry, core):
 
 
 # -------------------------
-# REMINDERS (personal: run immediately, easy to cancel)
+# REMINDERS (personal: run immediately unless outside content was read; easy to cancel)
 # -------------------------
 
 def register_reminder_tools(registry, reminders):
