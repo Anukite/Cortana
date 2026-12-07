@@ -236,4 +236,32 @@ check("7: its notes are replayed without a time, still marked earlier",
 check("7: and the user's message is saved",
       j.memory.recent(2, conversation_id=chat7)[0]["content"] == "and now?")
 
+# ---- 8. a reply cut off after a tool ran ---------------------------------------------------
+def broken():
+    """A model request that fails before any piece of an answer arrives."""
+    raise RuntimeError("model failed")
+    yield  # noqa: unreachable; makes this a generator
+
+chat8 = new_chat()
+done = run(chat8, "read minutes.txt", [[call("read_file", {"path": "minutes.txt"})], broken(), broken()])
+check("8: the model failed after the read: a progress reply says so",
+      done["is_status"] and done["reply"].startswith("I was interrupted because of an error")
+      and [a["status"] for a in done["actions"] if a] == ["completed"])
+stored = j.memory.recent(1, conversation_id=chat8)[-1]
+check("8: it is stored with the read's tool notes and their time",
+      stored["content"] == done["reply"] and "read_file(" in stored.get("tool_notes", "")
+      and stored.get("tool_notes_at"))
+cut_time = core_module.notes_time(stored.get("tool_notes_at"))
+done = run(chat8, "what did you find?", [[text("Monday, from the earlier read.")]])
+request = requests[0]
+notes = note_texts(request)
+check("8: the next message replays its notes once, in that reply's model turn, with the time it was saved",
+      len(notes) == 1 and notes[0][0] == "model" and cut_time
+      and f"from an earlier reply (saved {cut_time}), not the current one" in notes[0][1]
+      and "read_file(" in notes[0][1])
+check("8: followed by the progress reply itself (not dropped as a status message)",
+      [p.text for p in request[-2].parts][-1].startswith("I was interrupted because of an error"))
+check("8: and the earlier read is not presented as a current function response",
+      function_responses(request) == [])
+
 finish()
