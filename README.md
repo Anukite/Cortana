@@ -199,8 +199,14 @@ available to you, replace it with one listed in Google AI Studio.
 
 - Keep `.env` private. Never share your API key or commit `.env` to source control.
 - The server binds to 127.0.0.1, so it is only available on this computer by default.
-- This app does not control your mouse, keyboard, email, or other apps, and
-  its file access is limited to the one files folder.
+- Cortana does not offer general mouse control, arbitrary keyboard typing, or
+  email access. Its Computer Control is limited to a fixed set of actions:
+  opening Start-menu apps and a fixed list of folders, pressing media and
+  volume keys, setting a downloaded photo as the wallpaper, restoring the
+  previous wallpaper, locking the screen, sleep, restart or shut down (these
+  three always require your approval), and cancelling a pending restart or
+  shutdown (a separate action that runs without approval). Opening a web page
+  also requires your approval. File tools are limited to the one files folder.
 - Requests that change anything must come from the app's own page (a custom
   header and Host check block other websites from sending them).
 
