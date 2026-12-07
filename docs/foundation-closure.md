@@ -1,6 +1,6 @@
 # Cortana foundation — closure record
 
-**Status:** Proposed — not yet frozen (see section 9)
+**Status:** Frozen — section 9 conditions met on 2026-12-07 (freeze commit `f2f2916`, pushed to `origin/main`)
 **Date:** 2026-12-07
 **Code baseline:** `cdad15cac3ecea9a9818336c3615e96197a48352`
 ("Give automatic continuations at least two rounds")
